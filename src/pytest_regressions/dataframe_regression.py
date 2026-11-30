@@ -13,6 +13,48 @@ if TYPE_CHECKING:
     from pytest_datadir.plugin import LazyDataDir
 
 
+def _writes_index_names_row(index: Any) -> bool:
+    """Match pandas' CSV writer for DataFrames with MultiIndex columns.
+
+    Determine whether pandas wrote this record from the source index because
+    ``read_csv(index_col=...)`` can mistake an all-NaN first row for index names.
+    """
+    from pandas import MultiIndex
+
+    if isinstance(index, MultiIndex):
+        labels = [name or "" for name in index.names]
+    else:
+        labels = ["" if index.name is None else index.name]
+    return set(labels) != {""}
+
+
+def _read_dataframe_csv(
+    filename: Path, column_levels: int, has_index_names: bool
+) -> tuple[Any, list[str] | None]:
+    import pandas as pd
+
+    header = list(range(column_levels))
+    if not has_index_names:
+        return pd.read_csv(filename, header=header), None
+
+    names = pd.read_csv(
+        filename,
+        header=header,
+        nrows=1,
+        dtype=str,
+        keep_default_na=False,
+        skip_blank_lines=False,
+    )
+    assert not names.empty, "Could not read the row index names."
+
+    # Treat the index names as the header when inferring data types. The header
+    # option counts whole CSV records, even when index names span several lines.
+    data = pd.read_csv(filename, header=column_levels, skip_blank_lines=False)
+    assert len(data.columns) == len(names.columns), "Invalid row index names record."
+    data.columns = names.columns
+    return data, list(names.iloc[0])
+
+
 class DataFrameRegressionFixture:
     """
     Pandas DataFrame Regression fixture implementation used on dataframe_regression fixture.
@@ -28,7 +70,7 @@ class DataFrameRegressionFixture:
         original_datadir: Path,
         request: pytest.FixtureRequest,
     ) -> None:
-        self._tolerances_dict: dict[str, dict[str, float]] = {}
+        self._tolerances_dict: dict[Any, dict[str, float]] = {}
         self._default_tolerance: dict[str, float] = {}
 
         self.request = request
@@ -93,9 +135,13 @@ class DataFrameRegressionFixture:
             )
             raise AssertionError(error_msg)
 
-    def _check_fn(self, obtained_filename: Path, expected_filename: Path) -> None:
-        """
-        Check if dict contents dumped to a file match the contents in expected file.
+    def _check_fn(
+        self, obtained_filename: Path, expected_filename: Path, *, data_frame: Any
+    ) -> None:
+        """Compare the CSV snapshots using the source frame's header layout.
+
+        Match MultiIndex tolerances by the original column labels in CSV order.
+        CSV parsing can change label types or rename labels that serialize alike.
         """
         try:
             import numpy as np
@@ -108,11 +154,49 @@ class DataFrameRegressionFixture:
 
         __tracebackhide__ = True
 
-        obtained_data = pd.read_csv(str(obtained_filename))
-        expected_data = pd.read_csv(str(expected_filename))
+        has_multiindex_columns = isinstance(data_frame.columns, pd.MultiIndex)
+        column_levels = data_frame.columns.nlevels
+        has_index_names = has_multiindex_columns and _writes_index_names_row(
+            data_frame.index
+        )
+        obtained_data, obtained_index_names = _read_dataframe_csv(
+            obtained_filename, column_levels, has_index_names
+        )
+        try:
+            expected_data, expected_index_names = _read_dataframe_csv(
+                expected_filename, column_levels, has_index_names
+            )
+        except (pd.errors.ParserError, pd.errors.EmptyDataError) as error:
+            raise AssertionError(
+                f"Could not parse the expected results.\n{error}\n"
+                "To update values, use --force-regen option.\n"
+            ) from error
+
+        assert (
+            obtained_index_names == expected_index_names
+        ), "Row index names are not the same."
+
+        column_tolerances = []
+        if has_multiindex_columns:
+            if column_levels == 1:
+                # A single header row is parsed as a flat Index.
+                for frame in (obtained_data, expected_data):
+                    frame.columns = pd.MultiIndex.from_arrays([frame.columns])
+
+            column_tolerances = [self._default_tolerance] * data_frame.index.nlevels
+            tolerance_keys = data_frame.columns
+        else:
+            tolerance_keys = obtained_data.columns
+
+        column_tolerances.extend(
+            self._tolerances_dict.get(key, self._default_tolerance)
+            for key in tolerance_keys
+        )
 
         comparison_tables_dict = {}
-        for k in obtained_data.keys():
+        for k, tolerance_args in zip(
+            obtained_data.columns, column_tolerances, strict=True
+        ):
             obtained_column = obtained_data[k]
             expected_column = expected_data.get(k)
 
@@ -128,8 +212,6 @@ class DataFrameRegressionFixture:
                 error_msg += "]\n"
                 error_msg += "To update values, use --force-regen option.\n\n"
                 raise AssertionError(error_msg)
-
-            tolerance_args = self._tolerances_dict.get(k, self._default_tolerance)
 
             self._check_data_types(k, obtained_column, expected_column)
             self._check_data_shapes(obtained_column, expected_column)
@@ -199,7 +281,7 @@ class DataFrameRegressionFixture:
         data_frame: Any,
         basename: str | None = None,
         fullpath: Optional["os.PathLike[str]"] = None,
-        tolerances: dict[str, dict[str, float]] | None = None,
+        tolerances: dict[Any, dict[str, float]] | None = None,
         default_tolerance: dict[str, float] | None = None,
     ) -> None:
         """
@@ -240,8 +322,9 @@ class DataFrameRegressionFixture:
             will ignore embed_data completely, being useful if a reference file is located
             in the session data dir for example.
 
-        :param tolerances: dict mapping keys from the data_frame to tolerance settings for the
-            given data. Example::
+        :param tolerances: dict mapping CSV column names to tolerance settings. For
+            ``MultiIndex`` columns, use the original column tuples as keys. Floating-point
+            row index values in these DataFrames use ``default_tolerance``. Example::
 
                 tolerances={'U': dict(atol=1e-2)}
 
@@ -303,7 +386,7 @@ class DataFrameRegressionFixture:
                 datadir=self.datadir,
                 original_datadir=self.original_datadir,
                 request=self.request,
-                check_fn=self._check_fn,
+                check_fn=functools.partial(self._check_fn, data_frame=data_frame),
                 dump_fn=dump_fn,
                 extension=".csv",
                 basename=basename,

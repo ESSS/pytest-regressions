@@ -49,6 +49,71 @@ def test_usage_workflow(pytester, monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("original_csv", "columns", "regenerated_csv", "message"),
+    [
+        pytest.param(
+            ",x,y\n",
+            'pd.MultiIndex.from_tuples([("a", "x", "m"), ("a", "y", "m")])',
+            ",a,a\n,x,y\n,m,m\nrows,,\n0,1,2\n",
+            "Could not parse the expected results.",
+            id="header-growth",
+        ),
+        pytest.param(
+            "",
+            'pd.Index(["x", "y"])',
+            "rows,x,y\n0,1,2\n",
+            "Could not parse the expected results.",
+            id="empty-baseline",
+        ),
+        pytest.param(
+            ",x,y\n\n",
+            'pd.MultiIndex.from_arrays([["x", "y"]])',
+            ",x,y\nrows,,\n0,1,2\n",
+            "Could not read the row index names.",
+            id="missing-index-names",
+        ),
+        pytest.param(
+            ',x,y\nrows,,\n0,1,2\nx,"unclosed\n',
+            'pd.MultiIndex.from_arrays([["x", "y"]])',
+            ",x,y\nrows,,\n0,1,2\n",
+            "Could not parse the expected results.",
+            id="malformed-data",
+        ),
+    ],
+)
+def test_force_regen_unreadable_dataframe(
+    pytester, original_csv, columns, regenerated_csv, message
+):
+    """A CSV parse failure must still allow --force-regen to replace the baseline."""
+    pytester.makepyfile(test_dataframe=f"""
+        import pandas as pd
+
+        def test_frame(dataframe_regression):
+            index = pd.Index([0], name="rows")
+            frame = pd.DataFrame([[1, 2]], columns={columns}, index=index)
+            dataframe_regression.check(frame)
+        """)
+    baseline = pytester.path / "test_dataframe" / "test_frame.csv"
+    baseline.parent.mkdir()
+    baseline.write_text(original_csv, encoding="utf-8")
+
+    result = pytester.runpytest()
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines([f"*{message}*"])
+    assert baseline.read_text(encoding="utf-8") == original_csv
+
+    result = pytester.runpytest("--force-regen")
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(
+        ["*Files differ and --force-regen set, regenerating file at:*"]
+    )
+    assert baseline.read_text(encoding="utf-8") == regenerated_csv
+
+    result = pytester.runpytest()
+    result.assert_outcomes(passed=1)
+
+
 def test_common_cases(dataframe_regression: DataFrameRegressionFixture, no_regen):
     # Most common case: Data is valid, is present and should pass
     data1 = 1.1 * np.ones(5000)
@@ -162,6 +227,238 @@ def test_different_data_types(
         match="Data type for data data1 of obtained and expected are not the same.",
     ):
         dataframe_regression.check(pd.DataFrame.from_dict({"data1": data1}))
+
+
+def test_multiindex_columns_tolerance(dataframe_regression, no_regen):
+    df = pd.DataFrame(
+        [[1.1, 2.2], [3.3, 4.4]],
+        columns=pd.MultiIndex.from_tuples([("a", "x"), ("a", "y")]),
+    )
+    dataframe_regression.check(df)
+
+    df.iloc[0, 0] += 0.01
+    dataframe_regression.check(df, default_tolerance=dict(atol=0.1, rtol=0))
+
+    df.iloc[0, 0] += 0.2
+    with pytest.raises(AssertionError, match="^Values are not sufficiently close"):
+        dataframe_regression.check(df, default_tolerance=dict(atol=0.1, rtol=0))
+
+
+@pytest.mark.parametrize(
+    ("labels", "index_name"),
+    [
+        pytest.param([(1,), (2,)], None, id="one-level"),
+        pytest.param([("a", "x"), ("a", "y")], "rows", id="named-index"),
+        pytest.param([("a", "x", "m"), ("a", "y", "m")], None, id="three-levels"),
+        pytest.param([(1, "x"), ("1", "x")], None, id="same-csv-label"),
+    ],
+)
+def test_multiindex_column_tolerances(
+    dataframe_regression, tmp_path, labels, index_name
+):
+    df = pd.DataFrame(
+        [[1.1, 2.2], [3.3, 4.4]],
+        columns=pd.MultiIndex.from_tuples(labels),
+        index=pd.Index(["first", "second"], name=index_name),
+    )
+    baseline = tmp_path / "baseline.csv"
+    dataframe_regression._dump_fn(df, baseline)
+    tolerances = {df.columns[0]: dict(atol=0.1, rtol=0)}
+
+    df.iloc[0, 0] += 0.01
+    dataframe_regression.check(df, fullpath=baseline, tolerances=tolerances)
+
+    df.iloc[0, 1] += 0.01
+    with pytest.raises(AssertionError, match="^Values are not sufficiently close"):
+        dataframe_regression.check(df, fullpath=baseline, tolerances=tolerances)
+
+
+def test_multiindex_index_tolerance(dataframe_regression, tmp_path):
+    """A column tolerance must not affect a row index with the same CSV label."""
+    df = pd.DataFrame(
+        [[1.1], [2.2]],
+        columns=pd.MultiIndex.from_tuples([("a", "x")], names=["a", "x"]),
+        index=pd.Index([0.25, 1.25], name="rows"),
+    )
+    baseline = tmp_path / "baseline.csv"
+    dataframe_regression._dump_fn(df, baseline)
+    df.index = pd.Index([0.26, 1.25], name="rows")
+    tolerances = {("a", "x"): dict(atol=0.1, rtol=0)}
+
+    with pytest.raises(AssertionError, match="^Values are not sufficiently close"):
+        dataframe_regression.check(df, fullpath=baseline, tolerances=tolerances)
+
+    dataframe_regression.check(
+        df,
+        fullpath=baseline,
+        tolerances=tolerances,
+        default_tolerance=dict(atol=0.1, rtol=0),
+    )
+
+
+def test_flat_columns_keep_named_index_tolerance(dataframe_regression, tmp_path):
+    df = pd.DataFrame({"x": [1.1, 2.2]}, index=pd.Index([0.25, 1.25], name="rows"))
+    baseline = tmp_path / "baseline.csv"
+    dataframe_regression._dump_fn(df, baseline)
+    df.index = pd.Index([0.26, 1.25], name="rows")
+    dataframe_regression.check(
+        df, fullpath=baseline, tolerances={"rows": {"atol": 0.1}}
+    )
+
+
+@pytest.mark.parametrize(
+    ("columns", "message"),
+    [
+        pytest.param(
+            pd.MultiIndex.from_tuples([("a", "renamed"), ("a", "y")]),
+            "^Could not find key",
+            id="renamed-column",
+        ),
+        pytest.param(
+            pd.MultiIndex.from_tuples([("a", "x", "m"), ("a", "y", "m")]),
+            "^Could not find key",
+            id="added-level",
+        ),
+        pytest.param(
+            pd.Index(["x", "y"]),
+            "^Obtained and expected data shape are not the same",
+            id="flat-columns",
+        ),
+    ],
+)
+def test_multiindex_column_changes(dataframe_regression, tmp_path, columns, message):
+    df = pd.DataFrame(
+        [[1.1, 2.2], [3.3, 4.4]],
+        columns=pd.MultiIndex.from_tuples([("a", "x"), ("a", "y")]),
+    )
+    baseline = tmp_path / "baseline.csv"
+    dataframe_regression._dump_fn(df, baseline)
+    df.columns = columns
+
+    with pytest.raises(AssertionError, match=message):
+        dataframe_regression.check(df, fullpath=baseline)
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        pytest.param(pd.Index(["first", "second"]), id="unnamed"),
+        pytest.param(pd.Index(["first", "second"], name=0), id="flat-zero-name"),
+        pytest.param(pd.Index(["first", "second"], name=""), id="empty-name"),
+        pytest.param(
+            pd.MultiIndex.from_arrays([["first", "second"]], names=[0]),
+            id="multiindex-zero-name",
+        ),
+        pytest.param(
+            pd.MultiIndex.from_arrays(
+                [["a", "a"], ["first", "second"]], names=[None, "rows,\nlabel"]
+            ),
+            id="quoted-name",
+        ),
+    ],
+)
+def test_multiindex_row_index_names(dataframe_regression, tmp_path, index):
+    df = pd.DataFrame(
+        [[1.1, 2.2], [3.3, 4.4]],
+        columns=pd.MultiIndex.from_tuples(
+            [("a", "x"), ("a", "y")], names=["group,\nlabel", "value"]
+        ),
+        index=index,
+    )
+    baseline = tmp_path / "baseline.csv"
+    dataframe_regression._dump_fn(df, baseline)
+    dataframe_regression.check(df, fullpath=baseline)
+
+    df.index = df.index.set_names([*df.index.names[:-1], "changed"])
+    with pytest.raises(AssertionError, match="^Row index names are not the same"):
+        dataframe_regression.check(df, fullpath=baseline)
+
+
+def test_multiindex_whitespace_row_index_name(dataframe_regression, tmp_path):
+    df = pd.DataFrame(
+        columns=pd.MultiIndex.from_arrays([[], []], names=["group", "value"]),
+        index=pd.Index([1, 2], name=" "),
+    )
+    baseline = tmp_path / "baseline.csv"
+    dataframe_regression._dump_fn(df, baseline)
+    dataframe_regression.check(df, fullpath=baseline)
+
+    df.index = df.index.rename("  ")
+    with pytest.raises(AssertionError, match="^Row index names are not the same"):
+        dataframe_regression.check(df, fullpath=baseline)
+
+
+def test_multiindex_column_level_names(dataframe_regression, tmp_path):
+    df = pd.DataFrame(
+        [[1.1, 2.2], [3.3, 4.4]],
+        columns=pd.MultiIndex.from_tuples(
+            [("a", "x"), ("a", "y")], names=["group", "value"]
+        ),
+    )
+    baseline = tmp_path / "baseline.csv"
+    dataframe_regression._dump_fn(df, baseline)
+    df.columns.names = ["changed", "value"]
+
+    with pytest.raises(AssertionError, match="^Could not find key"):
+        dataframe_regression.check(df, fullpath=baseline)
+
+
+@pytest.mark.parametrize("index_name", [None, "rows"])
+def test_multiindex_first_row_na(dataframe_regression, tmp_path, index_name):
+    """An all-NaN first data row is distinct from the row-index names record."""
+    df = pd.DataFrame(
+        [[np.nan, np.nan], [1.1, 2.2]],
+        columns=pd.MultiIndex.from_tuples([("a", "x"), ("a", "y")]),
+        index=pd.Index(["first", "second"], name=index_name),
+    )
+    baseline = tmp_path / "baseline.csv"
+    dataframe_regression._dump_fn(df, baseline)
+    dataframe_regression.check(df, fullpath=baseline)
+
+    df.index = pd.Index(["changed", "second"], name=index_name)
+    with pytest.raises(AssertionError, match="^Values are not sufficiently close"):
+        dataframe_regression.check(df, fullpath=baseline)
+
+
+def test_multiindex_empty_numeric_frame(dataframe_regression, tmp_path):
+    df = pd.DataFrame(
+        np.empty((0, 2)),
+        columns=pd.MultiIndex.from_tuples([("a", "x"), ("a", "y")]),
+        index=pd.Index([], name="rows"),
+    )
+    baseline = tmp_path / "baseline.csv"
+    dataframe_regression._dump_fn(df, baseline)
+    dataframe_regression.check(df, fullpath=baseline)
+
+    df.loc[0] = [1.1, 2.2]
+    with pytest.raises(AssertionError, match="^Data type for data .* are not the same"):
+        dataframe_regression.check(df, fullpath=baseline)
+
+
+@pytest.mark.parametrize(
+    ("data", "changed_value"),
+    [
+        pytest.param([2**53, 2**53 + 2], 2**53 + 1, id="large-integer"),
+        pytest.param(pd.Categorical([1, 3], categories=[1, 2, 3]), 2, id="categorical"),
+    ],
+)
+def test_multiindex_exact_values(dataframe_regression, tmp_path, data, changed_value):
+    """Quoted index names and long text fields preserve exact numeric comparisons."""
+    df = pd.DataFrame(
+        {("value",): data, ("label",): ["x" * (128 * 1024 + 1), "short"]},
+        index=pd.MultiIndex.from_arrays(
+            [["first", "second"], [0, 1]], names=[None, "rows\nlabel"]
+        ),
+    )
+    baseline = tmp_path / "baseline.csv.gz"
+    dataframe_regression._dump_fn(df, baseline)
+    dataframe_regression.check(df, fullpath=baseline)
+    df.iloc[0, 0] = changed_value
+
+    with pytest.raises(AssertionError, match="^Values are not sufficiently close"):
+        dataframe_regression.check(
+            df, fullpath=baseline, default_tolerance=dict(atol=10)
+        )
 
 
 class Foo:
