@@ -5,16 +5,14 @@ from collections.abc import MutableMapping
 from collections.abc import MutableSequence
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import Any
 from typing import Optional
-from typing import TYPE_CHECKING
 from typing import TypeVar
 from typing import Union
 
 import pytest
-
-if TYPE_CHECKING:
-    from pytest_datadir.plugin import LazyDataDir
+from pytest_datadir.plugin import LazyDataDir
 
 
 def import_error_message(libname: str) -> str:
@@ -92,6 +90,7 @@ class _ResolvedCheckPaths:
     expected: Path
     source: Path
     basename: str
+    artifact_base: Path | None = None
 
 
 def resolve_check_paths(
@@ -118,12 +117,22 @@ def resolve_check_paths(
             basename = ""
         basename += re.sub(r"[\W]", "_", request.node.name)
 
+    artifact_base = None
     if fullpath:
         expected = source = Path(fullpath)
     else:
-        expected = datadir / (basename + extension)
-        source = original_datadir / (basename + extension)
-    return _ResolvedCheckPaths(expected=expected, source=source, basename=basename)
+        name = basename + extension
+        source = original_datadir / name
+        if type(datadir) is LazyDataDir and datadir.tmp_path == request.getfixturevalue(
+            "tmp_path"
+        ):
+            # A cached file in the shared workspace may belong to the test.
+            # Separate custom directories keep their own path resolution.
+            expected = datadir.original_datadir / name
+            artifact_base = datadir.tmp_path / name
+        else:
+            expected = datadir / name
+    return _ResolvedCheckPaths(expected, source, basename, artifact_base)
 
 
 def perform_regression_check(
@@ -206,13 +215,23 @@ def perform_regression_check(
         )
         pytest.fail(msg)
     else:
+        if paths.artifact_base is not None:
+            # Comparison callbacks receive an isolated copy before the obtained
+            # file is written. They can work on that copy without changing the baseline.
+            datadir.tmp_path.mkdir(parents=True, exist_ok=True)
+            expected_dir = Path(mkdtemp(prefix="expected-", dir=datadir.tmp_path))
+            filename = LazyDataDir(filename.parent, expected_dir) / filename.name
         if obtained_filename is None:
             if fullpath:
                 obtained_filename = (datadir / basename).with_suffix(
                     ".obtained" + extension
                 )
             else:
-                obtained_filename = filename.with_suffix(".obtained" + extension)
+                obtained_filename = (paths.artifact_base or filename).with_suffix(
+                    ".obtained" + extension
+                )
+                if paths.artifact_base is not None:
+                    obtained_filename.parent.mkdir(parents=True, exist_ok=True)
 
         dump_fn(Path(obtained_filename))
 

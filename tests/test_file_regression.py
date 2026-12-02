@@ -1,7 +1,9 @@
+import json
 import sys
 import textwrap
 
 import pytest
+from pytest_datadir.plugin import LazyDataDir
 
 from pytest_regressions.file_regression import FileRegressionFixture
 from pytest_regressions.testing import check_regression_fixture_workflow
@@ -23,6 +25,49 @@ def test_simple_bin_file(file_regression: FileRegressionFixture):
 def test_binary_and_text_error(file_regression: FileRegressionFixture):
     with pytest.raises(ValueError):
         file_regression.check("", encoding="UTF-8", binary=True)
+
+
+@pytest.mark.parametrize("matches_reference", [True, False])
+def test_tmp_path_file_with_same_name_as_reference(
+    file_regression: FileRegressionFixture, tmp_path, matches_reference
+):
+    output_file = tmp_path / "collision.json"
+    raw = '{"spam":"eggs"}' if matches_reference else '{"spam":"wrong"}'
+    output_file.write_text(raw)
+
+    if matches_reference:
+        contents = json.dumps(json.loads(output_file.read_text()), indent=4)
+        file_regression.check(contents, basename="collision", extension=".json")
+    else:
+        with pytest.raises(AssertionError, match="FILES DIFFER"):
+            file_regression.check(raw, basename="collision", extension=".json")
+        assert (tmp_path / "collision.obtained.json").read_text() == raw
+
+    assert output_file.read_text() == raw
+
+
+class TestCustomLazyDataDir:
+    @pytest.fixture(params=[False, True], ids=["empty", "prefilled"])
+    def lazy_datadir(self, request, tmp_path, original_datadir):
+        workspace = tmp_path / "custom" / "lazy"
+        workspace.mkdir(parents=True)
+        if request.param:
+            (workspace / "collision.json").write_text('{"spam":"custom"}')
+        return LazyDataDir(original_datadir, workspace)
+
+    def test_custom_lazy_workspace(self, file_regression, lazy_datadir):
+        reference = lazy_datadir.tmp_path / "collision.json"
+        original = lazy_datadir.original_datadir / "collision.json"
+        contents = (reference if reference.is_file() else original).read_text()
+
+        def check_copy(obtained, expected):
+            assert expected == reference
+            assert obtained == reference.with_suffix(".obtained.json")
+            assert obtained.read_text() == expected.read_text() == contents
+
+        file_regression.check(
+            contents, basename="collision", extension=".json", check_fn=check_copy
+        )
 
 
 def test_skips_obtained_write_on_match(
