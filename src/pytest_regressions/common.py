@@ -5,14 +5,16 @@ from collections.abc import MutableMapping
 from collections.abc import MutableSequence
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import mkdtemp
 from typing import Any
 from typing import Optional
+from typing import TYPE_CHECKING
 from typing import TypeVar
 from typing import Union
 
 import pytest
-from pytest_datadir.plugin import LazyDataDir
+
+if TYPE_CHECKING:
+    from pytest_datadir.plugin import LazyDataDir
 
 
 def import_error_message(libname: str) -> str:
@@ -87,14 +89,11 @@ def check_text_files(
 
 @dataclass(frozen=True)
 class _ResolvedCheckPaths:
-    expected: Path
     source: Path
     basename: str
-    artifact_base: Path | None = None
 
 
 def resolve_check_paths(
-    datadir: "LazyDataDir",
     original_datadir: Path,
     request: pytest.FixtureRequest,
     extension: str,
@@ -102,7 +101,7 @@ def resolve_check_paths(
     fullpath: Optional["os.PathLike[str]"] = None,
     with_test_class_names: bool = False,
 ) -> _ResolvedCheckPaths:
-    """Resolve the expected / source paths and basename for a regression check."""
+    """Resolve the recorded reference path and basename for a regression check."""
     import re
 
     assert not (basename and fullpath), "pass either basename or fullpath, but not both"
@@ -117,26 +116,12 @@ def resolve_check_paths(
             basename = ""
         basename += re.sub(r"[\W]", "_", request.node.name)
 
-    artifact_base = None
-    if fullpath:
-        expected = source = Path(fullpath)
-    else:
-        name = basename + extension
-        source = original_datadir / name
-        if type(datadir) is LazyDataDir and datadir.tmp_path == request.getfixturevalue(
-            "tmp_path"
-        ):
-            # A cached file in the shared workspace may belong to the test.
-            # Separate custom directories keep their own path resolution.
-            expected = datadir.original_datadir / name
-            artifact_base = datadir.tmp_path / name
-        else:
-            expected = datadir / name
-    return _ResolvedCheckPaths(expected, source, basename, artifact_base)
+    source = Path(fullpath) if fullpath else original_datadir / (basename + extension)
+    return _ResolvedCheckPaths(source, basename)
 
 
 def perform_regression_check(
-    datadir: "LazyDataDir",
+    datadir: "LazyDataDir | Path",
     original_datadir: Path,
     request: pytest.FixtureRequest,
     check_fn: Callable[[Path, Path], None],
@@ -156,13 +141,13 @@ def perform_regression_check(
 
     If expected file needs to be updated, just enable `force_regen` argument.
 
-    :param datadir: Fixture embed_data.
-    :param original_datadir: Fixture embed_data.
+    :param datadir: Data directory fixture used to locate obtained files.
+    :param original_datadir: Data directory containing the recorded references.
     :param request: Pytest request object.
     :param check_fn: A function that receives as arguments, respectively, absolute path to
-        obtained file and absolute path to expected file. It must assert if contents of file match.
-        Function can safely assume that obtained file is already dumped and only care about
-        comparison.
+        obtained file and absolute path to the recorded reference. The obtained file is
+        already written. The callback should read both files and raise AssertionError if
+        their contents differ.
     :param dump_fn: A function that receive an absolute file path as argument. Implementor
         must dump file in this path.
     :param dump_aux_fn: A function that receives the same file path as ``dump_fn``, but may
@@ -172,14 +157,13 @@ def perform_regression_check(
     :param force_regen: if true it will regenerate expected file.
     :param with_test_class_names: if true it will use the test class name (if any) to compose
         the basename.
-    :param obtained_filename: complete path to use to write the obtained file. By
-        default will prepend `.obtained` before the file extension.
+    :param obtained_filename: separate path to write the obtained file. By default,
+        adds `.obtained` before the file extension.
     ..see: `data_regression.Check` for `basename` and `fullpath` arguments.
     """
     __tracebackhide__ = True
 
     paths = resolve_check_paths(
-        datadir=datadir,
         original_datadir=original_datadir,
         request=request,
         extension=extension,
@@ -187,9 +171,7 @@ def perform_regression_check(
         fullpath=fullpath,
         with_test_class_names=with_test_class_names,
     )
-    filename = paths.expected
     source_filename = paths.source
-    basename = paths.basename
 
     def make_location_message(banner: str, filename: Path, aux_files: list[str]) -> str:
         msg = [banner, f"- {filename}"]
@@ -205,7 +187,7 @@ def perform_regression_check(
         source_filename.parent.mkdir(parents=True, exist_ok=True)
         dump_fn(source_filename)
         dump_aux_fn(source_filename)
-    elif not filename.is_file():
+    elif not source_filename.is_file():
         source_filename.parent.mkdir(parents=True, exist_ok=True)
         dump_fn(source_filename)
         aux_created = dump_aux_fn(source_filename)
@@ -215,28 +197,21 @@ def perform_regression_check(
         )
         pytest.fail(msg)
     else:
-        if paths.artifact_base is not None:
-            # Comparison callbacks receive an isolated copy before the obtained
-            # file is written. They can work on that copy without changing the baseline.
-            datadir.tmp_path.mkdir(parents=True, exist_ok=True)
-            expected_dir = Path(mkdtemp(prefix="expected-", dir=datadir.tmp_path))
-            filename = LazyDataDir(filename.parent, expected_dir) / filename.name
         if obtained_filename is None:
-            if fullpath:
-                obtained_filename = (datadir / basename).with_suffix(
-                    ".obtained" + extension
-                )
-            else:
-                obtained_filename = (paths.artifact_base or filename).with_suffix(
-                    ".obtained" + extension
-                )
-                if paths.artifact_base is not None:
-                    obtained_filename.parent.mkdir(parents=True, exist_ok=True)
+            artifact_dir = datadir if isinstance(datadir, Path) else datadir.tmp_path
+            obtained_path = artifact_dir / (paths.basename + ".obtained" + extension)
+            obtained_path.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            obtained_path = Path(obtained_filename)
+        if obtained_path.exists() and obtained_path.samefile(source_filename):
+            raise ValueError(
+                "The obtained file must be separate from the recorded reference"
+            )
 
-        dump_fn(Path(obtained_filename))
+        dump_fn(obtained_path)
 
         try:
-            check_fn(Path(obtained_filename), Path(filename))
+            check_fn(obtained_path, source_filename)
         except AssertionError:
             if force_regen:
                 dump_fn(source_filename)
@@ -248,7 +223,7 @@ def perform_regression_check(
                 )
                 pytest.fail(msg)
             else:
-                dump_aux_fn(Path(obtained_filename))
+                dump_aux_fn(obtained_path)
                 raise
 
 

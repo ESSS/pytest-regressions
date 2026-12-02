@@ -79,9 +79,9 @@ class FileRegressionFixture:
         :param extension: Extension of file.
         :param newline: See `io.open` docs.
         :param binary: If the provided content is binary or text.
-        :param obtained_filename: ..see:: FileRegressionCheck
-        :param check_fn: a function with signature ``(obtained_filename, expected_filename)`` that should raise
-            AssertionError if both files differ.
+        :param obtained_filename: separate path to write the obtained file.
+        :param check_fn: a function with signature ``(obtained_filename, expected_filename)`` that should read
+            both files and raise AssertionError if they differ. The expected file is the recorded reference.
             If not given, use internal function which compares text using :py:mod:`difflib`.
         """
         __tracebackhide__ = True
@@ -137,14 +137,13 @@ class FileRegressionFixture:
             and not regen_all
         ):
             expected_path = resolve_check_paths(
-                datadir=self.datadir,
                 original_datadir=self.original_datadir,
                 request=self.request,
                 extension=extension,
                 basename=basename,
                 fullpath=fullpath,
                 with_test_class_names=self.with_test_class_names,
-            ).expected
+            ).source
             if expected_path.is_file():
                 if binary:
                     assert isinstance(contents, bytes)
