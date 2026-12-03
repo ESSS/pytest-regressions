@@ -293,6 +293,7 @@ def test_different_data_types(
     obtained_error_msg = str(excinfo.value)
     with np.load(original_datadir / "test_different_data_types.npz") as recorded:
         expected_dtype = recorded["data1"].dtype
+    assert expected_dtype.newbyteorder("=") == np.dtype(np.int64)
     expected = "\n".join(
         [
             "Data types are not the same.",
