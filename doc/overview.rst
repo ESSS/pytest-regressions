@@ -200,6 +200,9 @@ the fixtures provided by `pytest-datadir <https://github.com/gabrielcnr/pytest-d
 The trick is to use the standard fixture override mechanism provided by pytest, to change the `original_datadir` and `lazy_datadir` to return
 other paths customized to your test suite.
 
+Regression checks read recorded reference files from `original_datadir`. They use
+`lazy_datadir` to locate the directory for obtained files.
+
 For example, you can hard-code the paths like this:
 
 .. code-block:: python

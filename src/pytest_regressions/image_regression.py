@@ -158,9 +158,8 @@ class ImageRegressionFixture:
             image should be considered different at least above the threshold.
         :param diff_threshold:
             Tolerance as a percentage (1 to 100) on how the images are allowed to differ.
-        :param fullpath: complete path to use as a reference file. This option
-            will ignore ``lazy_datadir`` fixture when reading *expected* files but will still use it to
-            write *obtained* files. Useful if a reference file is located in the session data dir for example.
+        :param fullpath: complete path to the recorded reference, overriding the default path
+            under ``original_datadir``. Obtained files are still written to ``lazy_datadir``.
 
         ``basename`` and ``fullpath`` are exclusive.
         """

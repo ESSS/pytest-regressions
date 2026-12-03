@@ -51,9 +51,8 @@ class DataRegressionFixture:
             of the test is used.
             Use either `basename` or `fullpath`.
 
-        :param fullpath: complete path to use as a reference file. This option
-            will ignore ``lazy_datadir`` fixture when reading *expected* files but will still use it to
-            write *obtained* files. Useful if a reference file is located in the session data dir for example.
+        :param fullpath: complete path to the recorded reference, overriding the default path
+            under ``original_datadir``. Obtained files are still written to ``lazy_datadir``.
 
         :param round_digits:
             If given, round all floats in the dict to the given number of digits.
