@@ -4,7 +4,7 @@ UNRELEASED
 *UNRELEASED*
 
 * **Breaking Change**: `#237 <https://github.com/ESSS/pytest-regressions/issues/237>`__: ``dataframe_regression`` now applies tolerances to DataFrames with ``MultiIndex`` columns, which are stored with one header row of flattened labels (e.g. ``"('a', 'x')"``) and without their level names; per-column tolerances are keyed by the column tuples. Existing baselines of such DataFrames must be regenerated with ``--force-regen``.
-* `#214 <https://github.com/ESSS/pytest-regressions/issues/214>`__: Regression checks use the recorded reference when the test writes a same-named file into ``tmp_path``.
+* `#214 <https://github.com/ESSS/pytest-regressions/issues/214>`__: Regression checks now always compare against the recorded reference in the data directory, instead of a copy in ``tmp_path``, so a same-named file written by the test into ``tmp_path`` no longer replaces it. Custom ``check_fn`` callbacks now receive the recorded reference itself and must only read it.
 * `#267 <https://github.com/ESSS/pytest-regressions/pull/267>`__: Support for Python 3.15 has been added, while Python 3.10 (EOL) has been dropped.
 * `#208 <https://github.com/ESSS/pytest-regressions/issues/208>`__: Fixed support for ``pandas.StringDtype`` columns in ``dataframe_regression``, including when the first value is NA.
 * `#266 <https://github.com/ESSS/pytest-regressions/pull/266>`__: ``image_regression`` now normalizes the difference of grayscale (``L``) images by their actual band count; previously grayscale differences were under-reported by a factor of 3, so existing ``diff_threshold`` values for grayscale images may need adjusting.

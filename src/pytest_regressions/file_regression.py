@@ -136,24 +136,24 @@ class FileRegressionFixture:
             and not self.request.config.getoption("force_regen")
             and not regen_all
         ):
-            expected_path = resolve_check_paths(
+            reference_path = resolve_check_paths(
                 original_datadir=self.original_datadir,
                 request=self.request,
                 extension=extension,
                 basename=basename,
                 fullpath=fullpath,
                 with_test_class_names=self.with_test_class_names,
-            ).source
-            if expected_path.is_file():
+            ).reference
+            if reference_path.is_file():
                 if binary:
                     assert isinstance(contents, bytes)
                     contents_bytes = contents
                 else:
                     assert isinstance(contents, str)
                     contents_bytes = contents.encode(encoding or "utf-8")
-                # If the expected paths matches the given contents exactly,
+                # If the recorded reference matches the given contents exactly,
                 # we can skip all the diff/match machinery (#240).
-                if expected_path.read_bytes() == contents_bytes:
+                if reference_path.read_bytes() == contents_bytes:
                     return
 
         assert check_fn is not None

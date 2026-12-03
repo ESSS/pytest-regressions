@@ -159,7 +159,7 @@ class ImageRegressionFixture:
         :param diff_threshold:
             Tolerance as a percentage (1 to 100) on how the images are allowed to differ.
         :param fullpath: complete path to the recorded reference, overriding the default path
-            under ``original_datadir``. Obtained files are still written using ``lazy_datadir``.
+            under ``original_datadir``. Obtained files are still written to ``lazy_datadir``.
 
         ``basename`` and ``fullpath`` are exclusive.
         """

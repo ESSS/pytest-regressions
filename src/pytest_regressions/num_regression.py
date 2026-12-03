@@ -43,9 +43,8 @@ class NumericRegressionFixture(DataFrameRegressionFixture):
         :param basename: basename of the file to test/record. If not given the name
             of the test is used.
 
-        :param fullpath: complete path to use as a reference file. This option
-            will ignore embed_data completely, being useful if a reference file is located
-            in the session data dir for example.
+        :param fullpath: complete path to the recorded reference, overriding the default path
+            under ``original_datadir``. Obtained files are still written to ``lazy_datadir``.
 
         :param tolerances: dict mapping keys from the data_dict to tolerance settings for the
             given data. Example::

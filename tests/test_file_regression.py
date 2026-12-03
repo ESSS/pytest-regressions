@@ -1,6 +1,7 @@
 import json
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -26,20 +27,53 @@ def test_binary_and_text_error(file_regression: FileRegressionFixture):
         file_regression.check("", encoding="UTF-8", binary=True)
 
 
-@pytest.mark.parametrize("matches_reference", [True, False])
-def test_tmp_path_file_with_same_name_as_reference(
-    file_regression: FileRegressionFixture, tmp_path, matches_reference
-):
+def test_tmp_path_file_does_not_replace_reference(
+    file_regression: FileRegressionFixture, tmp_path: Path
+) -> None:
+    """
+    A same-named file the test writes into `tmp_path` must not stand in for the
+    recorded reference (#214): checking that file's own contents must fail.
+    """
     output_file = tmp_path / "collision.json"
-    raw = '{"spam":"eggs"}' if matches_reference else '{"spam":"wrong"}'
-    output_file.write_text(raw)
+    output_file.write_text('{"spam":"wrong"}')
+    with pytest.raises(AssertionError, match="FILES DIFFER"):
+        file_regression.check(
+            '{"spam":"wrong"}', basename="collision", extension=".json"
+        )
+    assert output_file.read_text() == '{"spam":"wrong"}'
 
-    if matches_reference:
-        contents = json.dumps(json.loads(output_file.read_text()), indent=4)
-        file_regression.check(contents, basename="collision", extension=".json")
-    else:
-        with pytest.raises(AssertionError, match="FILES DIFFER"):
-            file_regression.check(raw, basename="collision", extension=".json")
+
+def test_tmp_path_file_does_not_hide_matching_reference(
+    file_regression: FileRegressionFixture, tmp_path: Path
+) -> None:
+    """
+    Contents equal to the recorded reference pass even when a different same-named
+    file sits in `tmp_path` (#214).
+
+    The contents deliberately differ from the reference in formatting, so the check
+    goes through the full text comparison instead of the byte-exact fast path.
+    """
+    output_file = tmp_path / "collision.json"
+    output_file.write_text('{"spam":"eggs"}')
+    contents = json.dumps(json.loads(output_file.read_text()), indent=4)
+    file_regression.check(contents, basename="collision", extension=".json")
+    assert output_file.read_text() == '{"spam":"eggs"}'
+
+
+def test_obtained_filename_same_as_reference_raises(
+    file_regression: FileRegressionFixture, tmp_path: Path
+) -> None:
+    """
+    Writing the obtained file over the reference would make the check compare the
+    reference with itself and always pass.
+    """
+    reference = tmp_path / "reference.txt"
+    reference.write_text("expected\n")
+    with pytest.raises(ValueError, match="separate from the recorded reference"):
+        file_regression.check(
+            "different\n", newline="", fullpath=reference, obtained_filename=reference
+        )
+    assert reference.read_text() == "expected\n"
 
 
 def test_skips_obtained_write_on_match(

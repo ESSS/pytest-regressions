@@ -52,7 +52,7 @@ class DataRegressionFixture:
             Use either `basename` or `fullpath`.
 
         :param fullpath: complete path to the recorded reference, overriding the default path
-            under ``original_datadir``. Obtained files are still written using ``lazy_datadir``.
+            under ``original_datadir``. Obtained files are still written to ``lazy_datadir``.
 
         :param round_digits:
             If given, round all floats in the dict to the given number of digits.
