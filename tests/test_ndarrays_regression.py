@@ -279,7 +279,9 @@ def test_common_case_zero_expected(
     assert expected in obtained_error_msg
 
 
-def test_different_data_types(ndarrays_regression: NDArraysRegressionFixture, no_regen):
+def test_different_data_types(
+    ndarrays_regression: NDArraysRegressionFixture, no_regen, original_datadir
+):
     # Generate data with integer array.
     data = {"data1": np.array([1] * 10)}
     ndarrays_regression.check(data)
@@ -289,12 +291,14 @@ def test_different_data_types(ndarrays_regression: NDArraysRegressionFixture, no
     with pytest.raises(AssertionError) as excinfo:
         ndarrays_regression.check(data)
     obtained_error_msg = str(excinfo.value)
+    with np.load(original_datadir / "test_different_data_types.npz") as recorded:
+        expected_dtype = recorded["data1"].dtype
     expected = "\n".join(
         [
             "Data types are not the same.",
             "  key: data1",
             "  Obtained: bool",
-            "  Expected: int64",
+            f"  Expected: {expected_dtype}",
         ]
     )
     assert expected in obtained_error_msg
