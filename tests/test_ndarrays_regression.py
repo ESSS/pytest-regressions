@@ -289,12 +289,14 @@ def test_different_data_types(ndarrays_regression: NDArraysRegressionFixture, no
     with pytest.raises(AssertionError) as excinfo:
         ndarrays_regression.check(data)
     obtained_error_msg = str(excinfo.value)
+    # The reference is little-endian, which big-endian hosts print as "<i8" (#156).
+    expected_dtype = np.dtype("<i8")
     expected = "\n".join(
         [
             "Data types are not the same.",
             "  key: data1",
             "  Obtained: bool",
-            "  Expected: int64",
+            f"  Expected: {expected_dtype}",
         ]
     )
     assert expected in obtained_error_msg
