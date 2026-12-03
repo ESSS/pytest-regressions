@@ -279,9 +279,7 @@ def test_common_case_zero_expected(
     assert expected in obtained_error_msg
 
 
-def test_different_data_types(
-    ndarrays_regression: NDArraysRegressionFixture, no_regen, original_datadir
-):
+def test_different_data_types(ndarrays_regression: NDArraysRegressionFixture, no_regen):
     # Generate data with integer array.
     data = {"data1": np.array([1] * 10)}
     ndarrays_regression.check(data)
@@ -291,9 +289,8 @@ def test_different_data_types(
     with pytest.raises(AssertionError) as excinfo:
         ndarrays_regression.check(data)
     obtained_error_msg = str(excinfo.value)
-    with np.load(original_datadir / "test_different_data_types.npz") as recorded:
-        expected_dtype = recorded["data1"].dtype
-    assert expected_dtype.newbyteorder("=") == np.dtype(np.int64)
+    # The reference is little-endian, which big-endian hosts print as "<i8" (#156).
+    expected_dtype = np.dtype("<i8")
     expected = "\n".join(
         [
             "Data types are not the same.",
