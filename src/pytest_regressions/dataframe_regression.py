@@ -1,4 +1,5 @@
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from typing import Optional
@@ -28,7 +29,7 @@ class DataFrameRegressionFixture:
         original_datadir: Path,
         request: pytest.FixtureRequest,
     ) -> None:
-        self._tolerances_dict: dict[str, dict[str, float]] = {}
+        self._tolerances_dict: Mapping[Any, Mapping[str, float]] = {}
         self._default_tolerance: dict[str, float] = {}
 
         self.request = request
@@ -89,7 +90,9 @@ class DataFrameRegressionFixture:
             error_msg = (
                 "Obtained and expected data shape are not the same.\n"
                 "Obtained: %s\n"
-                "Expected: %s\n" % (obtained_data_shape, expected_data_shape)
+                "Expected: %s\n"
+                "To update values, use --force-regen option.\n"
+                % (obtained_data_shape, expected_data_shape)
             )
             raise AssertionError(error_msg)
 
@@ -109,7 +112,14 @@ class DataFrameRegressionFixture:
         __tracebackhide__ = True
 
         obtained_data = pd.read_csv(str(obtained_filename))
-        expected_data = pd.read_csv(str(expected_filename))
+        try:
+            expected_data = pd.read_csv(str(expected_filename))
+        except (pd.errors.ParserError, pd.errors.EmptyDataError) as error:
+            # Raised as AssertionError so that --force-regen can replace the file.
+            raise AssertionError(
+                f"Could not read the expected data: {error}\n"
+                "To update values, use --force-regen option.\n"
+            ) from error
 
         comparison_tables_dict = {}
         for k in obtained_data.keys():
@@ -199,7 +209,8 @@ class DataFrameRegressionFixture:
         data_frame: Any,
         basename: str | None = None,
         fullpath: Optional["os.PathLike[str]"] = None,
-        tolerances: dict[str, dict[str, float]] | None = None,
+        # Any, because Mapping keys are invariant and keys may be str or column tuples.
+        tolerances: Mapping[Any, Mapping[str, float]] | None = None,
         default_tolerance: dict[str, float] | None = None,
     ) -> None:
         """
@@ -209,6 +220,9 @@ class DataFrameRegressionFixture:
         compared using ``numpy.isclose``, with ``tolerances`` and ``default_tolerance``.
         Other supported columns, including strings, booleans, integers and datetimes,
         are compared for equality. Missing values in the same positions compare equal.
+
+        ``MultiIndex`` columns are stored as one header row of flattened labels like
+        ``('a', 'x')``; their level names are not stored.
 
         Example::
 
@@ -244,6 +258,8 @@ class DataFrameRegressionFixture:
             given data. Example::
 
                 tolerances={'U': dict(atol=1e-2)}
+
+            For ``MultiIndex`` columns, use the column tuples as keys.
 
         :param default_tolerance: dict mapping the default tolerance for the current check
             call. Example::
@@ -290,6 +306,16 @@ class DataFrameRegressionFixture:
 
         if tolerances is None:
             tolerances = {}
+        if isinstance(data_frame.columns, pd.MultiIndex):
+            # A multi-row CSV header does not round-trip, so store one label per column.
+            labels = {column: str(column) for column in data_frame.columns}
+            data_frame = data_frame.set_axis(
+                [labels[column] for column in data_frame.columns], axis=1
+            )
+            # Looked up by equality, so keys like `df.columns[0]` (numpy scalars) match.
+            tolerances = {
+                labels.get(key, key): value for key, value in tolerances.items()
+            }
         self._tolerances_dict = tolerances
 
         if default_tolerance is None:

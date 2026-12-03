@@ -1,4 +1,5 @@
 import os
+from collections.abc import Mapping
 from collections.abc import Sequence
 from typing import Any
 from typing import Optional
@@ -17,7 +18,7 @@ class NumericRegressionFixture(DataFrameRegressionFixture):
         data_dict: dict[str, Any],
         basename: str | None = None,
         fullpath: Optional["os.PathLike[str]"] = None,
-        tolerances: dict[str, dict[str, float]] | None = None,
+        tolerances: Mapping[Any, Mapping[str, float]] | None = None,
         default_tolerance: dict[str, float] | None = None,
         data_index: Sequence[int] | None = None,
         fill_different_shape_with_nan: bool = True,

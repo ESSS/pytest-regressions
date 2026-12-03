@@ -1,5 +1,6 @@
 import sys
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -150,6 +151,161 @@ def test_common_cases(dataframe_regression: DataFrameRegressionFixture, no_regen
         )
         in obtained_error_msg
     )
+
+
+def _record_baseline(
+    dataframe_regression: DataFrameRegressionFixture, df: pd.DataFrame, path: Path
+) -> None:
+    """Write the baseline through `check`, which flattens MultiIndex columns."""
+    with pytest.raises(pytest.fail.Exception, match="File not found"):
+        dataframe_regression.check(df, fullpath=path)
+
+
+def test_multiindex_columns_default_tolerance(
+    dataframe_regression: DataFrameRegressionFixture, tmp_path: Path
+) -> None:
+    """Tolerances apply to MultiIndex columns (#237)."""
+    df = pd.DataFrame(
+        [[1.1, 2.2], [3.3, 4.4]],
+        columns=pd.MultiIndex.from_tuples([("a", "x"), ("a", "y")]),
+    )
+    baseline = tmp_path / "baseline.csv"
+    _record_baseline(dataframe_regression, df, baseline)
+    tolerance = dict(atol=0.1, rtol=0)
+
+    df.iloc[0, 0] += 0.01
+    dataframe_regression.check(df, fullpath=baseline, default_tolerance=tolerance)
+
+    df.iloc[0, 0] += 0.2
+    with pytest.raises(AssertionError, match="^Values are not sufficiently close"):
+        dataframe_regression.check(df, fullpath=baseline, default_tolerance=tolerance)
+
+
+@pytest.mark.parametrize(
+    ("columns", "key"),
+    [
+        pytest.param([(1, "x"), ("1", "x")], ("1", "x"), id="type-only-difference"),
+        pytest.param(
+            [(1, 0.5), (2, 0.5)],
+            (np.int64(2), np.float64(0.5)),
+            id="equal-key-of-another-type",
+        ),
+    ],
+)
+def test_multiindex_columns_tolerances(
+    dataframe_regression: DataFrameRegressionFixture,
+    tmp_path: Path,
+    columns: list[tuple[object, object]],
+    key: tuple[object, object],
+) -> None:
+    """
+    A tolerance keyed by a column tuple applies to the column equal to it, and only to
+    that column, even when another column's label only differs in type.
+    """
+    df = pd.DataFrame(
+        [[1.1, 2.2], [3.3, 4.4]], columns=pd.MultiIndex.from_tuples(columns)
+    )
+    baseline = tmp_path / "baseline.csv"
+    _record_baseline(dataframe_regression, df, baseline)
+    tolerances = {key: dict(atol=0.1, rtol=0)}
+
+    df.iloc[0, 1] += 0.01
+    dataframe_regression.check(df, fullpath=baseline, tolerances=tolerances)
+
+    df.iloc[0, 0] += 0.01
+    with pytest.raises(AssertionError, match="^Values are not sufficiently close"):
+        dataframe_regression.check(df, fullpath=baseline, tolerances=tolerances)
+
+
+@pytest.mark.parametrize(
+    ("columns", "index_name", "header"),
+    [
+        pytest.param(
+            [("a", "x"), ("a", "y")],
+            None,
+            ",\"('a', 'x')\",\"('a', 'y')\"",
+            id="unnamed-index",
+        ),
+        pytest.param(
+            [("a", "x"), ("a", "y")],
+            "rows",
+            "rows,\"('a', 'x')\",\"('a', 'y')\"",
+            id="named-index",
+        ),
+        pytest.param(
+            [(pd.Timestamp("2020-01-01"), "x"), (pd.Timestamp("2020-01-02"), "x")],
+            None,
+            ",\"(Timestamp('2020-01-01 00:00:00'), 'x')\","
+            "\"(Timestamp('2020-01-02 00:00:00'), 'x')\"",
+            id="timestamp-level",
+        ),
+    ],
+)
+def test_multiindex_columns_stored_format(
+    dataframe_regression: DataFrameRegressionFixture,
+    tmp_path: Path,
+    columns: list[tuple[object, object]],
+    index_name: str | None,
+    header: str,
+) -> None:
+    """
+    MultiIndex columns are stored as one header row of flattened labels, next to the
+    row index; changing this format breaks every existing baseline.
+
+    Labels use the `repr` of the level values, so the timestamp case fails if pandas
+    changes how a `Timestamp` is printed.
+    """
+    df = pd.DataFrame(
+        [[1.5, 2.5]],
+        columns=pd.MultiIndex.from_tuples(columns),
+        index=pd.Index([0.25], name=index_name),
+    )
+    baseline = tmp_path / "baseline.csv"
+    _record_baseline(dataframe_regression, df, baseline)
+
+    assert baseline.read_text(encoding="utf-8").splitlines() == [
+        header,
+        "0.25,1.5,2.5",
+    ]
+
+
+@pytest.mark.parametrize(
+    "outdated_baseline",
+    [
+        pytest.param(",a,a\n,x,y\n0,1.5,2.5\n", id="header-row-per-level"),
+        pytest.param("", id="empty"),
+        pytest.param(',a,b\n0,"unclosed\n', id="malformed"),
+    ],
+)
+def test_force_regen_replaces_outdated_baseline(
+    pytester: pytest.Pytester, outdated_baseline: str
+) -> None:
+    """
+    A baseline that no longer matches the stored format, like those written before
+    #237 with one header row per level, or that cannot be parsed at all, fails with
+    a hint to use `--force-regen`, which then replaces it.
+    """
+    pytester.makepyfile(test_frame="""
+        import pandas as pd
+
+        def test_frame(dataframe_regression):
+            columns = pd.MultiIndex.from_tuples([("a", "x"), ("a", "y")])
+            dataframe_regression.check(pd.DataFrame([[1.5, 2.5]], columns=columns))
+        """)
+    baseline = pytester.path / "test_frame" / "test_frame.csv"
+    baseline.parent.mkdir()
+    baseline.write_text(outdated_baseline, encoding="utf-8")
+
+    result = pytester.runpytest()
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(["*To update values, use --force-regen option.*"])
+    assert baseline.read_text(encoding="utf-8") == outdated_baseline
+
+    result = pytester.runpytest("--force-regen")
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(["*Files differ and --force-regen set*"])
+
+    pytester.runpytest().assert_outcomes(passed=1)
 
 
 def test_different_data_types(
