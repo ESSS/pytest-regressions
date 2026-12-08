@@ -161,6 +161,40 @@ def _record_baseline(
         dataframe_regression.check(df, fullpath=path)
 
 
+@pytest.mark.parametrize(
+    ("expected", "obtained", "atol"),
+    [
+        (19.000001, 19.0, 0.00001),
+        (21.0, 20.0, 1.0),
+    ],
+)
+def test_integral_looking_floats_use_tolerance(
+    dataframe_regression: DataFrameRegressionFixture,
+    tmp_path: Path,
+    expected: float,
+    obtained: float,
+    atol: float,
+) -> None:
+    # %g drops the decimal point of whole floats in the on-disk CSV.
+    index = pd.MultiIndex.from_tuples([("A", 3)], names=["group", "row"])
+    frame = pd.DataFrame({"counter": [2**53], "reading": [expected]}, index=index)
+    baseline = tmp_path / "baseline.csv"
+    _record_baseline(dataframe_regression, frame, baseline)
+    recorded = baseline.read_bytes()
+
+    frame["reading"] = obtained
+    tolerance = dict(atol=atol, rtol=0)
+    dataframe_regression.check(frame, fullpath=baseline, default_tolerance=tolerance)
+    assert baseline.read_bytes() == recorded
+
+    # A neighboring true integer column must still be checked exactly.
+    frame["counter"] += 1
+    with pytest.raises(AssertionError, match="counter:"):
+        dataframe_regression.check(
+            frame, fullpath=baseline, default_tolerance=tolerance
+        )
+
+
 def test_multiindex_columns_default_tolerance(
     dataframe_regression: DataFrameRegressionFixture, tmp_path: Path
 ) -> None:
