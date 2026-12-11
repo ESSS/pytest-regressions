@@ -62,6 +62,19 @@ pytest_regressions = ["py.typed"]
 
 [tool.setuptools_scm]
 
+[tool.ruff]
+src = ["src"]
+# Regression data files, which must stay byte for byte as recorded.
+extend-exclude = ["tests/*/"]
+
+[tool.ruff.lint]
+# Only sort imports, as reorder-python-imports did; formatting is `ruff format`.
+select = ["I"]
+
+[tool.ruff.lint.isort]
+force-single-line = true
+order-by-type = false
+
 [tool.mypy]
 files = ["src", "tests"]
 check_untyped_defs = true
