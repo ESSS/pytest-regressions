@@ -1,7 +1,6 @@
 import os
 from collections.abc import Callable
 from collections.abc import MutableMapping
-from functools import partial
 from pathlib import Path
 from typing import Any
 from typing import Optional
@@ -16,6 +15,56 @@ from .common import round_digits_in_data
 
 if TYPE_CHECKING:
     from pytest_datadir.plugin import LazyDataDir
+
+
+class _DuplicateKeys(Exception):
+    """A mapping has two keys with the same YAML representation."""
+
+
+_Canonical = tuple[
+    str, str, "str | tuple[_Canonical, ...] | tuple[tuple[_Canonical, _Canonical], ...]"
+]
+
+
+def _canonical(node: yaml.Node) -> _Canonical:
+    """Hashable form of a YAML node: mapping order is ignored, tags and text are kept."""
+    if isinstance(node, yaml.ScalarNode):
+        return (node.id, node.tag, node.value)
+    if isinstance(node, yaml.SequenceNode):
+        return (node.id, node.tag, tuple(_canonical(item) for item in node.value))
+    assert isinstance(
+        node, yaml.MappingNode
+    ), f"Unexpected YAML node {type(node).__name__} at line {node.start_mark.line + 1}"
+    entries = [(_canonical(key), _canonical(value)) for key, value in node.value]
+    if len({key for key, _ in entries}) != len(entries):
+        raise _DuplicateKeys()
+    return (node.id, node.tag, tuple(sorted(entries)))
+
+
+def _check_yaml_files(obtained: Path, expected: Path) -> None:
+    """
+    Compare the YAML node trees of both files, ignoring presentation: quoting, flow
+    style, indentation, comments and mapping order.
+
+    Unlike ``yaml.safe_load`` plus ``==``, this keeps scalar tags and text, so ``true``,
+    ``1`` and ``1.0`` stay different. Anything else falls back to the text diff.
+    """
+    __tracebackhide__ = True
+    actual = obtained.read_bytes()
+    baseline = expected.read_bytes()
+    if actual == baseline:
+        return
+
+    try:
+        left = yaml.compose(actual, Loader=yaml.SafeLoader)
+        right = yaml.compose(baseline, Loader=yaml.SafeLoader)
+        if left is not None and right is not None:
+            if _canonical(left) == _canonical(right):
+                return
+    except (yaml.YAMLError, RecursionError, _DuplicateKeys):
+        # Duplicate keys, unparsable or cyclic YAML fall back to the text comparison.
+        pass
+    check_text_files(obtained, expected, encoding="UTF-8")
 
 
 class DataRegressionFixture:
@@ -44,6 +93,9 @@ class DataRegressionFixture:
     ) -> None:
         """
         Checks the given dict against a previously recorded version, or generate a new file.
+
+        The recorded YAML may be reformatted (indentation, quoting, flow style, mapping
+        order, comments); only differences in the data fail the check.
 
         :param data_dict: any yaml serializable dict.
 
@@ -82,7 +134,7 @@ class DataRegressionFixture:
             datadir=self.datadir,
             original_datadir=self.original_datadir,
             request=self.request,
-            check_fn=partial(check_text_files, encoding="UTF-8"),
+            check_fn=_check_yaml_files,
             dump_fn=dump,
             extension=".yml",
             basename=basename,

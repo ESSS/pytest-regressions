@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 from textwrap import dedent
 
 import pytest
@@ -29,6 +30,74 @@ def test_integer_keys(data_regression: DataRegressionFixture) -> None:
         100: "hundredth",
     }
     data_regression.check(contents)
+
+
+@pytest.mark.parametrize(
+    ("text", "data"),
+    [
+        (
+            'metadata: {version: 1, label: "ci"}\nitems: [one, two]\n',
+            {"items": ["one", "two"], "metadata": {"label": "ci", "version": 1}},
+        ),
+        ("value: !!str 1\n", {"value": "1"}),
+        ("a: &x [1, 2]\nb: *x\n", {"a": [1, 2], "b": [1, 2]}),
+        ("value: >-\n  one\n  two\n", {"value": "one two"}),
+        ("# a comment\nvalue: 1  # trailing\n", {"value": 1}),
+    ],
+)
+def test_reformatted_snapshot(
+    data_regression: DataRegressionFixture,
+    tmp_path: Path,
+    text: str,
+    data: dict[str, object],
+) -> None:
+    """A snapshot that differs only in YAML presentation passes (#125)."""
+    snapshot = tmp_path / "baseline.yml"
+    snapshot.write_text(text, encoding="utf-8")
+    data_regression.check(data, fullpath=snapshot)
+    assert snapshot.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize(
+    ("baseline", "value"),
+    [
+        ("value: true\n", 1),
+        ("value: 1.0\n", 1),
+        ('value: "1"\n', 1),
+        ("value: One\n", "one"),
+        ("value: |\n  a\n", "a"),
+        ("value: [two, one]\n", ["one", "two"]),
+        ("value: 1\nvalue: 1\n", 1),
+        ("value: [\n", []),
+        ("", 1),
+    ],
+)
+def test_report_yaml_differences(
+    data_regression: DataRegressionFixture,
+    tmp_path: Path,
+    baseline: str,
+    value: object,
+) -> None:
+    """Tag, scalar text or sequence order changes and broken baselines fail (#125)."""
+    snapshot = tmp_path / "baseline.yml"
+    snapshot.write_text(baseline, encoding="utf-8")
+    with pytest.raises(AssertionError, match="FILES DIFFER"):
+        data_regression.check({"value": value}, fullpath=snapshot)
+
+
+def test_duplicate_yaml_keys_keep_entry_order(
+    data_regression: DataRegressionFixture, tmp_path: Path
+) -> None:
+    """Duplicate keys use the text comparison, so swapped values still fail (#125)."""
+    snapshot = tmp_path / "baseline.yml"
+    # Distinct NaN keys both serialize as the same YAML scalar.
+    data = {float("nan"): "first", float("nan"): "last"}
+    snapshot.write_text(".nan: first\n.nan: last\n", encoding="utf-8")
+    data_regression.check(data, fullpath=snapshot)
+
+    snapshot.write_text(".nan: last\n.nan: first\n", encoding="utf-8")
+    with pytest.raises(AssertionError, match="FILES DIFFER"):
+        data_regression.check(data, fullpath=snapshot)
 
 
 def test_custom_object(data_regression: DataRegressionFixture) -> None:
