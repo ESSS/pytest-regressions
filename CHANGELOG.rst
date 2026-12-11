@@ -3,13 +3,25 @@ UNRELEASED
 
 *UNRELEASED*
 
-* **Breaking Change**: `#237 <https://github.com/ESSS/pytest-regressions/issues/237>`__: ``dataframe_regression`` now applies tolerances to DataFrames with ``MultiIndex`` columns, which are stored with one header row of flattened labels (e.g. ``"('a', 'x')"``) and without their level names; per-column tolerances are keyed by the column tuples. Existing baselines of such DataFrames must be regenerated with ``--force-regen``.
+Breaking Changes
+~~~~~~~~~~~~~~~~
+
+* `#267 <https://github.com/ESSS/pytest-regressions/pull/267>`__: Python 3.10 (EOL) is no longer supported.
+* `#237 <https://github.com/ESSS/pytest-regressions/issues/237>`__: ``dataframe_regression`` now applies tolerances to DataFrames with ``MultiIndex`` columns, which are stored with one header row of flattened labels (e.g. ``"('a', 'x')"``) and without their level names; per-column tolerances are keyed by the column tuples. Existing baselines of such DataFrames must be regenerated with ``--force-regen``.
 * `#277 <https://github.com/ESSS/pytest-regressions/pull/277>`__: ``dataframe_regression`` and ``num_regression`` now fail when a column of the recorded CSV is missing from the obtained data; previously such columns were silently ignored. Regenerate the baseline with ``--force-regen`` if the column was dropped on purpose.
-* `#125 <https://github.com/ESSS/pytest-regressions/issues/125>`__: ``data_regression`` now ignores YAML presentation when comparing with the recorded file (indentation, quoting, flow style and mapping order); scalar text, tags and sequence order must still match.
 * `#214 <https://github.com/ESSS/pytest-regressions/issues/214>`__: Regression checks now always compare against the recorded reference in the data directory, instead of a copy in ``tmp_path``, so a same-named file written by the test into ``tmp_path`` no longer replaces it. Custom ``check_fn`` callbacks now receive the recorded reference itself and must only read it.
-* `#267 <https://github.com/ESSS/pytest-regressions/pull/267>`__: Support for Python 3.15 has been added, while Python 3.10 (EOL) has been dropped.
-* `#208 <https://github.com/ESSS/pytest-regressions/issues/208>`__: Fixed support for ``pandas.StringDtype`` columns in ``dataframe_regression``, including when the first value is NA.
 * `#266 <https://github.com/ESSS/pytest-regressions/pull/266>`__: ``image_regression`` now normalizes the difference of grayscale (``L``) images by their actual band count; previously grayscale differences were under-reported by a factor of 3, so existing ``diff_threshold`` values for grayscale images may need adjusting.
+
+Features
+~~~~~~~~
+
+* `#125 <https://github.com/ESSS/pytest-regressions/issues/125>`__: ``data_regression`` now ignores YAML presentation when comparing with the recorded file (indentation, quoting, flow style and mapping order); scalar text, tags and sequence order must still match.
+* `#267 <https://github.com/ESSS/pytest-regressions/pull/267>`__: Support for Python 3.15 has been added.
+
+Bug Fixes
+~~~~~~~~~
+
+* `#208 <https://github.com/ESSS/pytest-regressions/issues/208>`__: Fixed support for ``pandas.StringDtype`` columns in ``dataframe_regression``, including when the first value is NA.
 * `#97 <https://github.com/ESSS/pytest-regressions/issues/97>`__: ``dataframe_regression`` now applies tolerances to floating-point columns and index levels whose values are all whole numbers; previously ``%g`` wrote them without a decimal point, so they were read back as integers and compared exactly.
 * ``dataframe_regression`` baselines that are empty or cannot be parsed as CSV now fail with a hint to use ``--force-regen``, which can now replace them; previously the parse error stopped ``--force-regen`` from working.
 
