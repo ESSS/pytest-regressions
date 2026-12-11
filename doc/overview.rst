@@ -163,6 +163,56 @@ To apply this behavior to specific file checks, use a configured copy:
 Pass ``regen_all=False`` to disable this mode for the copy, even when pytest runs with ``--regen-all``.
 The fixture's public ``regen_all`` attribute defaults to ``None``, which follows the pytest session flag.
 
+``--regression-artifacts`` and ``--regen-from``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. versionadded:: 3.0
+
+Regression tests sometimes fail only in CI, where the obtained files are hard to look at (images in particular).
+To inspect and accept such failures without reproducing them locally, configure the CI job to pass
+``--regression-artifacts``, which copies the files of every failed check into a directory, and to upload that
+directory as a build artifact (see the GitHub Actions example below)::
+
+    $ pytest --regression-artifacts=artifacts
+
+The files are placed under ``expected/`` and ``obtained/`` folders in the reference's directory, relative to the
+rootdir. When the reference does not exist yet, only the generated file is copied, to ``obtained/``::
+
+    artifacts/
+        index-main.json
+        tests/test_grids/expected/test_grids2.yml
+        tests/test_grids/obtained/test_grids2.yml
+
+Each pytest process (each ``pytest-xdist`` worker included) also writes an ``index-<worker>.json`` file listing
+the failed checks and where their files are; indexes left in the directory by a previous run are deleted when pytest
+starts, so use a separate directory for each pytest invocation whose artifacts you want to keep.
+
+A relative directory is resolved from the directory where pytest was invoked. Files are copied as soon as a check
+fails, so failures caught by the test or in ``xfail`` tests are copied too. References outside the rootdir are not
+copied.
+
+For example, in GitHub Actions:
+
+.. code-block:: yaml
+
+    - run: pytest --regression-artifacts=artifacts
+    - uses: actions/upload-artifact@v4
+      if: failure()
+      with:
+        name: regression-artifacts
+        path: artifacts
+
+To accept the changes, download the artifacts and pass them to ``--regen-from``, either as a directory or directly
+as the downloaded zip file. It overwrites every failed or missing reference with its obtained file and exits without
+running tests::
+
+    $ pytest --regen-from=regression-artifacts.zip
+
+Pass ``--regen-from`` several times to apply the artifacts of several CI jobs at once. A reference is skipped, and
+pytest exits with a non-zero code, if it changed locally since the artifacts were collected, if it is missing locally
+(for example when the rootdir differs from the one in CI), or if the artifacts disagree on its obtained contents
+(several CI jobs, or several checks sharing the reference, obtained different files).
+
 
 Parametrized tests
 ------------------
