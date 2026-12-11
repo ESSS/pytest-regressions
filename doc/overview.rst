@@ -123,7 +123,10 @@ The fixture will generate a ``test_grids2.yml`` file (same name as the test) in 
     This file should be committed to version control.
 
 The next time you run this test, it will compare the results of ``summary_grids()`` with the contents of the YAML file.
-If they match, the test passes. If they don't match the test will fail, showing a nice diff of the text differences.
+The comparison ignores YAML presentation: you can change indentation, quoting, block or flow style,
+the order of mapping entries, or add comments, and the test still passes without rewriting the file.
+Scalar text and tags must still match (``"1"`` and ``1`` differ), and so must sequence order.
+If the data differs, the test fails and shows a text diff of the two files.
 
 ``--force-regen``
 ~~~~~~~~~~~~~~~~~
