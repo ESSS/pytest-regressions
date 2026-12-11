@@ -5,13 +5,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
+    from pytest_datadir.plugin import LazyDataDir
+
     from .data_regression import DataRegressionFixture
     from .dataframe_regression import DataFrameRegressionFixture
-    from .ndarrays_regression import NDArraysRegressionFixture
     from .file_regression import FileRegressionFixture
-    from .num_regression import NumericRegressionFixture
     from .image_regression import ImageRegressionFixture
-    from pytest_datadir.plugin import LazyDataDir
+    from .ndarrays_regression import NDArraysRegressionFixture
+    from .num_regression import NumericRegressionFixture
 
 
 def pytest_addoption(parser: Any) -> None:

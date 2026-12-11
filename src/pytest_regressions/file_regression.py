@@ -94,16 +94,16 @@ class FileRegressionFixture:
             )
 
         if binary:
-            assert isinstance(
-                contents, bytes
-            ), "Expected bytes contents but received type {}".format(
-                type(contents).__name__
+            assert isinstance(contents, bytes), (
+                "Expected bytes contents but received type {}".format(
+                    type(contents).__name__
+                )
             )
         else:
-            assert isinstance(
-                contents, str
-            ), "Expected text/unicode contents but received type {}".format(
-                type(contents).__name__
+            assert isinstance(contents, str), (
+                "Expected text/unicode contents but received type {}".format(
+                    type(contents).__name__
+                )
             )
 
         user_supplied_check_fn = check_fn is not None
