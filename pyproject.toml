@@ -1,0 +1,115 @@
+[build-system]
+requires = ["setuptools>=77", "setuptools-scm[toml]>=8"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pytest-regressions"
+dynamic = ["version"]
+description = "Easy to use fixtures to write regression tests."
+readme = { file = "README.rst", content-type = "text/x-rst" }
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "ESSS", email = "foss@esss.co" }]
+maintainers = [{ name = "Bruno Oliveira", email = "bruno@esss.co" }]
+requires-python = ">=3.11"
+dependencies = [
+    "pytest-datadir>=1.7.0",
+    "pytest>=6.2.0",
+    "pyyaml",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Framework :: Pytest",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Testing",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Operating System :: OS Independent",
+]
+
+[project.optional-dependencies]
+dev = [
+    "matplotlib",
+    "mypy",
+    "numpy",
+    "pandas",
+    "pillow",
+    "pyarrow",
+    "pre-commit",
+    "restructuredtext-lint",
+    "tox",
+]
+num = [
+    "numpy",
+    "pandas",
+]
+image = ["pillow", "numpy"]
+dataframe = ["numpy", "pandas"]
+
+[project.urls]
+Homepage = "https://github.com/ESSS/pytest-regressions"
+
+[project.entry-points.pytest11]
+regressions = "pytest_regressions.plugin"
+
+[tool.setuptools.package-data]
+pytest_regressions = ["py.typed"]
+
+[tool.setuptools_scm]
+
+[tool.mypy]
+files = ["src", "tests"]
+check_untyped_defs = true
+disallow_any_generics = true
+ignore_missing_imports = true
+no_implicit_optional = true
+show_error_codes = true
+strict_equality = true
+warn_redundant_casts = true
+warn_return_any = true
+warn_unreachable = true
+warn_unused_configs = true
+no_implicit_reexport = true
+local_partial_types = true
+
+[[tool.mypy.overrides]]
+module = "pytest_regressions"
+disallow_untyped_defs = true
+
+[tool.pytest.ini_options]
+filterwarnings = [
+    "error",
+    "ignore:unclosed file:ResourceWarning",
+    "ignore:Pyarrow will become a required dependency of pandas:DeprecationWarning",
+    "ignore:can't resolve package from __spec__:ImportWarning",
+    "ignore:The pandas.json module is deprecated:FutureWarning",
+    "ignore:Using or importing the ABCs from 'collections':DeprecationWarning:pandas",
+    "ignore:Using or importing the ABCs from 'collections':DeprecationWarning:yaml",
+    "ignore::PendingDeprecationWarning:imp",
+    "ignore::DeprecationWarning:imp",
+    "ignore::PendingDeprecationWarning:distutils",
+    "ignore::DeprecationWarning:distutils",
+]
+
+[tool.tox]
+requires = ["tox>=4.21"]
+env_list = ["py311", "py312", "py313", "py314", "py315", "pytest6", "pd2", "pd3"]
+
+[tool.tox.env_run_base]
+download = true
+extras = ["dev"]
+commands = [["pytest", { replace = "posargs", default = ["tests"], extend = true }]]
+
+[tool.tox.env.pytest6]
+deps = ["pytest~=6.2"]
+
+[tool.tox.env.pd2]
+deps = ["pandas<3.0.0"]
+
+[tool.tox.env.pd3]
+deps = ["pandas>=3.0.0"]
