@@ -8,6 +8,7 @@ UNRELEASED
 * `#267 <https://github.com/ESSS/pytest-regressions/pull/267>`__: Support for Python 3.15 has been added, while Python 3.10 (EOL) has been dropped.
 * `#208 <https://github.com/ESSS/pytest-regressions/issues/208>`__: Fixed support for ``pandas.StringDtype`` columns in ``dataframe_regression``, including when the first value is NA.
 * `#266 <https://github.com/ESSS/pytest-regressions/pull/266>`__: ``image_regression`` now normalizes the difference of grayscale (``L``) images by their actual band count; previously grayscale differences were under-reported by a factor of 3, so existing ``diff_threshold`` values for grayscale images may need adjusting.
+* `#97 <https://github.com/ESSS/pytest-regressions/issues/97>`__: ``dataframe_regression`` now applies tolerances to floating-point columns and index levels whose values are all whole numbers; previously ``%g`` wrote them without a decimal point, so they were read back as integers and compared exactly.
 * ``dataframe_regression`` baselines that are empty or cannot be parsed as CSV now fail with a hint to use ``--force-regen``, which can now replace them; previously the parse error stopped ``--force-regen`` from working.
 
 2.11.0
