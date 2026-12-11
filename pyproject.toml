@@ -14,7 +14,7 @@ maintainers = [{ name = "Bruno Oliveira", email = "bruno@esss.co" }]
 requires-python = ">=3.11"
 dependencies = [
     "pytest-datadir>=1.7.0",
-    "pytest>=6.2.0",
+    "pytest>=7.0",
     "pyyaml",
 ]
 classifiers = [
@@ -111,15 +111,15 @@ filterwarnings = [
 
 [tool.tox]
 requires = ["tox>=4.21"]
-env_list = ["py311", "py312", "py313", "py314", "py315", "pytest6", "pd2", "pd3"]
+env_list = ["py311", "py312", "py313", "py314", "py315", "pytest7", "pd2", "pd3"]
 
 [tool.tox.env_run_base]
 download = true
 extras = ["dev"]
 commands = [["pytest", { replace = "posargs", default = ["tests"], extend = true }]]
 
-[tool.tox.env.pytest6]
-deps = ["pytest~=6.2"]
+[tool.tox.env.pytest7]
+deps = ["pytest~=7.0"]
 
 [tool.tox.env.pd2]
 deps = ["pandas<3.0.0"]

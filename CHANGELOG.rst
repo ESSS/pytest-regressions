@@ -6,6 +6,7 @@ UNRELEASED
 Breaking Changes
 ~~~~~~~~~~~~~~~~
 
+* ``pytest>=7.0`` is now required.
 * `#267 <https://github.com/ESSS/pytest-regressions/pull/267>`__: Python 3.10 (EOL) is no longer supported.
 * `#237 <https://github.com/ESSS/pytest-regressions/issues/237>`__: ``dataframe_regression`` now applies tolerances to DataFrames with ``MultiIndex`` columns, which are stored with one header row of flattened labels (e.g. ``"('a', 'x')"``) and without their level names; per-column tolerances are keyed by the column tuples. Existing baselines of such DataFrames must be regenerated with ``--force-regen``.
 * `#277 <https://github.com/ESSS/pytest-regressions/pull/277>`__: ``dataframe_regression`` and ``num_regression`` now fail when a column of the recorded CSV is missing from the obtained data; previously such columns were silently ignored. Regenerate the baseline with ``--force-regen`` if the column was dropped on purpose.
@@ -15,6 +16,7 @@ Breaking Changes
 Features
 ~~~~~~~~
 
+* `#182 <https://github.com/ESSS/pytest-regressions/issues/182>`__: New ``--regression-artifacts=DIR`` command-line option, which copies the expected and obtained files of failed checks into ``DIR`` so they can be uploaded as CI artifacts, and ``--regen-from=PATH``, which applies such artifacts (a directory or zip file) to the local references.
 * `#125 <https://github.com/ESSS/pytest-regressions/issues/125>`__: ``data_regression`` now ignores YAML presentation when comparing with the recorded file (indentation, quoting, flow style and mapping order); scalar text, tags and sequence order must still match.
 * `#267 <https://github.com/ESSS/pytest-regressions/pull/267>`__: Support for Python 3.15 has been added.
 
