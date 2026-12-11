@@ -4,6 +4,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from ._artifacts import regen_from
+from ._artifacts import register_recorder
+from ._artifacts import report_saved_artifacts
+
 if TYPE_CHECKING:
     from pytest_datadir.plugin import LazyDataDir
 
@@ -30,11 +34,44 @@ def pytest_addoption(parser: Any) -> None:
         help="Regenerate all files, letting tests pass (use to regenerate everything in one run).",
     )
     group.addoption(
+        "--regression-artifacts",
+        metavar="DIR",
+        type=Path,
+        help="Copy the expected and obtained files of failed regression checks into DIR.",
+    )
+    group.addoption(
+        "--regen-from",
+        metavar="PATH",
+        action="append",
+        type=Path,
+        default=[],
+        help="Overwrite the references with the obtained files collected by "
+        "--regression-artifacts in PATH (a directory or zip file), then exit without "
+        "running tests. Can be repeated.",
+    )
+    group.addoption(
         "--with-test-class-names",
         action="store_true",
         default=False,
         help="Do not ignore the names of the test classes when composing the name of the regression data files.",
     )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    register_recorder(config)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_cmdline_main(config: pytest.Config) -> int | None:
+    """Apply `--regen-from` instead of running the tests."""
+    sources = config.getoption("regen_from")
+    if sources:
+        return regen_from(config, sources)
+    return None
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    report_saved_artifacts(terminalreporter)
 
 
 @pytest.fixture
