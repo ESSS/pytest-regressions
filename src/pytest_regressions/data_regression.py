@@ -32,9 +32,9 @@ def _canonical(node: yaml.Node) -> _Canonical:
         return (node.id, node.tag, node.value)
     if isinstance(node, yaml.SequenceNode):
         return (node.id, node.tag, tuple(_canonical(item) for item in node.value))
-    assert isinstance(
-        node, yaml.MappingNode
-    ), f"Unexpected YAML node {type(node).__name__} at line {node.start_mark.line + 1}"
+    assert isinstance(node, yaml.MappingNode), (
+        f"Unexpected YAML node {type(node).__name__} at line {node.start_mark.line + 1}"
+    )
     entries = [(_canonical(key), _canonical(value)) for key, value in node.value]
     if len({key for key, _ in entries}) != len(entries):
         raise _DuplicateKeys()

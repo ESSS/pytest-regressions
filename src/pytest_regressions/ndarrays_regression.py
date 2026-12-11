@@ -146,9 +146,7 @@ class NDArraysRegressionFixture:
                 if not_close_mask.ndim == 0:
                     diff_ids = [()]
                 else:
-                    diff_ids = np.array(
-                        np.nonzero(not_close_mask)
-                    ).T  # type: ignore[unreachable]
+                    diff_ids = np.array(np.nonzero(not_close_mask)).T  # type: ignore[unreachable]
                 comparison_tables_dict[k] = (
                     expected_array.size,
                     expected_array.shape,
@@ -340,8 +338,9 @@ class NDArraysRegressionFixture:
             )
         for key, array in data_dict.items():
             assert isinstance(key, str), (
-                "The dictionary keys must be strings. "
-                "Found key with type '{}'".format(str(type(key)))
+                "The dictionary keys must be strings. Found key with type '{}'".format(
+                    str(type(key))
+                )
             )
             data_dict[key] = np.asarray(array)
 

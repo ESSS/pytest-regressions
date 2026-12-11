@@ -87,9 +87,9 @@ class NumericRegressionFixture(DataFrameRegressionFixture):
 
         data_shapes1 = []
         for obj in data_dict.values():
-            assert type(obj) in [
-                np.ndarray
-            ], "Only objects that can be coerced to numpy arrays are valid for numeric_data_regression fixture.\n"
+            assert type(obj) in [np.ndarray], (
+                "Only objects that can be coerced to numpy arrays are valid for numeric_data_regression fixture.\n"
+            )
             shape = obj.shape
 
             assert len(shape) == 1, (
@@ -101,9 +101,9 @@ class NumericRegressionFixture(DataFrameRegressionFixture):
         data_shapes2 = np.array(data_shapes1)
         if not np.all(data_shapes2 == data_shapes2[0]):
             if not fill_different_shape_with_nan:
-                assert (
-                    False
-                ), "Data dict with different array lengths will not be accepted. Try setting fill_different_shape_with_nan=True."
+                assert False, (
+                    "Data dict with different array lengths will not be accepted. Try setting fill_different_shape_with_nan=True."
+                )
             elif len(data_dict) > 1 and not all(
                 np.issubdtype(a.dtype, np.floating) for a in data_dict.values()
             ):

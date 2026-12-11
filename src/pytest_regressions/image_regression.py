@@ -13,8 +13,8 @@ from .common import import_error_message
 from .common import perform_regression_check
 
 if TYPE_CHECKING:
-    from pytest_datadir.plugin import LazyDataDir
     from PIL import Image
+    from pytest_datadir.plugin import LazyDataDir
 
 
 class ImageRegressionFixture:
@@ -122,13 +122,13 @@ class ImageRegressionFixture:
         def check_result(equal: bool, manhattan_distance: float | None) -> None:
             if equal != expect_equal:
                 if expect_equal:
-                    assert (
-                        False
-                    ), f"Difference between images too high: {manhattan_distance} %\n{expected_file}\n{obtained_file}"
+                    assert False, (
+                        f"Difference between images too high: {manhattan_distance} %\n{expected_file}\n{obtained_file}"
+                    )
                 else:
-                    assert (
-                        False
-                    ), f"Difference between images too small: {manhattan_distance} %\n{expected_file}\n{obtained_file}"
+                    assert False, (
+                        f"Difference between images too small: {manhattan_distance} %\n{expected_file}\n{obtained_file}"
+                    )
 
         # 1st check: identical
         diff_img = ImageChops.difference(obtained_img, expected_img)
