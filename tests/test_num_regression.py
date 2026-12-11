@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -307,3 +308,18 @@ def test_array_dtype_stored_correctly(num_regression):
     """
     data1 = np.array([1.100001, np.nan, 1.1])
     num_regression.check({"data1": data1})
+
+
+def test_missing_recorded_key(
+    num_regression: NumericRegressionFixture, tmp_path: Path
+) -> None:
+    """Dropping a recorded key fails the check (#277)."""
+    baseline = tmp_path / "baseline.csv"
+    data = {"latency": np.array([0.2]), "accuracy": np.array([0.9])}
+    with pytest.raises(pytest.fail.Exception, match="File not found"):
+        num_regression.check(data, fullpath=baseline)
+
+    with pytest.raises(
+        AssertionError, match=r"Missing from the obtained data: \['accuracy'\]"
+    ):
+        num_regression.check({"latency": data["latency"]}, fullpath=baseline)

@@ -230,6 +230,29 @@ def test_integral_looking_float_index_uses_tolerance(
     )
 
 
+def test_missing_recorded_column(
+    dataframe_regression: DataFrameRegressionFixture, tmp_path: Path
+) -> None:
+    """Dropped or added columns fail the check, reordered ones do not (#277)."""
+    frame = pd.DataFrame({"latency": [0.2], "throughput": [5.0], "accuracy": [0.9]})
+    baseline = tmp_path / "baseline.csv"
+    _record_baseline(dataframe_regression, frame, baseline)
+
+    reordered = frame[["accuracy", "throughput", "latency"]]
+    dataframe_regression.check(reordered, fullpath=baseline)
+
+    obtained = frame[["latency"]].assign(memory=[1.0])
+    expected_message = (
+        r"Missing from the obtained data: \['throughput', 'accuracy'\]\n"
+        r"Not in the expected data: \['memory'\]"
+    )
+    with pytest.raises(AssertionError, match=expected_message):
+        dataframe_regression.check(obtained, fullpath=baseline)
+
+    with pytest.raises(AssertionError, match=r"Not in the expected data: \['memory'\]"):
+        dataframe_regression.check(frame.assign(memory=[1.0]), fullpath=baseline)
+
+
 def test_multiindex_columns_default_tolerance(
     dataframe_regression: DataFrameRegressionFixture, tmp_path: Path
 ) -> None:
