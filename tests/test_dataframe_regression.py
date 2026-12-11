@@ -161,6 +161,75 @@ def _record_baseline(
         dataframe_regression.check(df, fullpath=path)
 
 
+_ROW_INDEXES = pytest.mark.parametrize(
+    "index",
+    [None, pd.MultiIndex.from_tuples([("A", 3)], names=["group", "row"])],
+    ids=["default-index", "multi-index"],
+)
+
+
+@_ROW_INDEXES
+@pytest.mark.parametrize(
+    ("expected", "obtained", "atol"),
+    [
+        (19.000001, 19.0, 0.00001),
+        (21.0, 20.0, 1.0),
+    ],
+)
+def test_integral_looking_floats_use_tolerance(
+    dataframe_regression: DataFrameRegressionFixture,
+    tmp_path: Path,
+    index: pd.MultiIndex | None,
+    expected: float,
+    obtained: float,
+    atol: float,
+) -> None:
+    """Floats written without a decimal point still use tolerances (#97)."""
+    frame = pd.DataFrame({"counter": [2**53], "reading": [expected]}, index=index)
+    baseline = tmp_path / "baseline.csv"
+    _record_baseline(dataframe_regression, frame, baseline)
+    if expected.is_integer():
+        assert f",{expected:g}\n" in baseline.read_text()
+
+    frame["reading"] = obtained
+    dataframe_regression.check(
+        frame, fullpath=baseline, default_tolerance=dict(atol=atol, rtol=0)
+    )
+
+
+@_ROW_INDEXES
+def test_integer_columns_stay_exact(
+    dataframe_regression: DataFrameRegressionFixture,
+    tmp_path: Path,
+    index: pd.MultiIndex | None,
+) -> None:
+    """Integer columns next to float ones are still compared exactly (#97)."""
+    frame = pd.DataFrame({"counter": [2**53], "reading": [1.0]}, index=index)
+    baseline = tmp_path / "baseline.csv"
+    _record_baseline(dataframe_regression, frame, baseline)
+
+    # 2**53 + 1 is not representable as float, so only an exact comparison fails here.
+    frame["counter"] += 1
+    with pytest.raises(AssertionError, match="counter:"):
+        dataframe_regression.check(
+            frame, fullpath=baseline, default_tolerance=dict(atol=1.0, rtol=0)
+        )
+
+
+def test_integral_looking_float_index_uses_tolerance(
+    dataframe_regression: DataFrameRegressionFixture, tmp_path: Path
+) -> None:
+    """Float index levels written without a decimal point still use tolerances (#97)."""
+    frame = pd.DataFrame({"reading": [1.5]}, index=pd.Index([19.000001], name="x"))
+    baseline = tmp_path / "baseline.csv"
+    _record_baseline(dataframe_regression, frame, baseline)
+
+    frame.index = pd.Index([19.0], name="x")
+    dataframe_regression.check(
+        frame, fullpath=baseline, default_tolerance=dict(atol=0.00001, rtol=0)
+    )
+
+
 def test_multiindex_columns_default_tolerance(
     dataframe_regression: DataFrameRegressionFixture, tmp_path: Path
 ) -> None:

@@ -96,9 +96,19 @@ class DataFrameRegressionFixture:
             )
             raise AssertionError(error_msg)
 
-    def _check_fn(self, obtained_filename: Path, expected_filename: Path) -> None:
+    def _check_fn(
+        self,
+        obtained_filename: Path,
+        expected_filename: Path,
+        *,
+        obtained_float_dtypes: dict[int, type[float]],
+    ) -> None:
         """
-        Check if dict contents dumped to a file match the contents in expected file.
+        Check the obtained CSV against the expected one.
+
+        ``obtained_float_dtypes`` maps CSV field positions to ``float`` for the input's
+        floating-point index levels and columns, which ``%g`` may have written without
+        a decimal point.
         """
         try:
             import numpy as np
@@ -111,7 +121,7 @@ class DataFrameRegressionFixture:
 
         __tracebackhide__ = True
 
-        obtained_data = pd.read_csv(str(obtained_filename))
+        obtained_data = pd.read_csv(str(obtained_filename), dtype=obtained_float_dtypes)
         try:
             expected_data = pd.read_csv(str(expected_filename))
         except (pd.errors.ParserError, pd.errors.EmptyDataError) as error:
@@ -216,8 +226,9 @@ class DataFrameRegressionFixture:
         """
         Checks a pandas DataFrame against a previously recorded version, or generates a new file.
 
-        Data is stored and compared as CSV. Floating-point columns read from CSV are
-        compared using ``numpy.isclose``, with ``tolerances`` and ``default_tolerance``.
+        Data is stored and compared as CSV. Floating-point input columns and index
+        levels are compared using ``numpy.isclose``, with ``tolerances`` and
+        ``default_tolerance``.
         Other supported columns, including strings, booleans, integers and datetimes,
         are compared for equality. Missing values in the same positions compare equal.
 
@@ -321,6 +332,17 @@ class DataFrameRegressionFixture:
             default_tolerance = {}
         self._default_tolerance = default_tolerance
 
+        # %g writes whole floats without a decimal point, so read_csv would infer ints.
+        # Keys are CSV field positions: the row-index levels first, then the columns.
+        csv_dtypes = [
+            data_frame.index.get_level_values(level).dtype
+            for level in range(data_frame.index.nlevels)
+        ] + list(data_frame.dtypes)
+        obtained_float_dtypes = {
+            position: float
+            for position, dtype in enumerate(csv_dtypes)
+            if pd.api.types.is_float_dtype(dtype)
+        }
         dump_fn = functools.partial(self._dump_fn, data_frame)
 
         with pd.option_context(*self._pandas_display_options):
@@ -328,7 +350,9 @@ class DataFrameRegressionFixture:
                 datadir=self.datadir,
                 original_datadir=self.original_datadir,
                 request=self.request,
-                check_fn=self._check_fn,
+                check_fn=functools.partial(
+                    self._check_fn, obtained_float_dtypes=obtained_float_dtypes
+                ),
                 dump_fn=dump_fn,
                 extension=".csv",
                 basename=basename,
