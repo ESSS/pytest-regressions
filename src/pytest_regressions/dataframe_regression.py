@@ -109,6 +109,8 @@ class DataFrameRegressionFixture:
         ``obtained_float_dtypes`` maps CSV field positions to ``float`` for the input's
         floating-point index levels and columns, which ``%g`` may have written without
         a decimal point.
+
+        Both files must have the same columns, in any order.
         """
         try:
             import numpy as np
@@ -131,23 +133,20 @@ class DataFrameRegressionFixture:
                 "To update values, use --force-regen option.\n"
             ) from error
 
+        missing = expected_data.columns.difference(obtained_data.columns, sort=False)
+        unexpected = obtained_data.columns.difference(expected_data.columns, sort=False)
+        if not missing.empty or not unexpected.empty:
+            raise AssertionError(
+                "Obtained and expected data have different columns.\n"
+                f"Missing from the obtained data: {missing.tolist()}\n"
+                f"Not in the expected data: {unexpected.tolist()}\n"
+                "To update values, use --force-regen option.\n"
+            )
+
         comparison_tables_dict = {}
         for k in obtained_data.keys():
             obtained_column = obtained_data[k]
-            expected_column = expected_data.get(k)
-
-            if expected_column is None:
-                error_msg = f"Could not find key '{k}' in the expected results.\n"
-                error_msg += "Keys in the obtained data table: ["
-                for k in obtained_data.keys():
-                    error_msg += f"'{k}', "
-                error_msg += "]\n"
-                error_msg += "Keys in the expected data table: ["
-                for k in expected_data.keys():
-                    error_msg += f"'{k}', "
-                error_msg += "]\n"
-                error_msg += "To update values, use --force-regen option.\n\n"
-                raise AssertionError(error_msg)
+            expected_column = expected_data[k]
 
             tolerance_args = self._tolerances_dict.get(k, self._default_tolerance)
 
@@ -231,6 +230,7 @@ class DataFrameRegressionFixture:
         ``default_tolerance``.
         Other supported columns, including strings, booleans, integers and datetimes,
         are compared for equality. Missing values in the same positions compare equal.
+        The obtained data must have the same columns as the recorded file, in any order.
 
         ``MultiIndex`` columns are stored as one header row of flattened labels like
         ``('a', 'x')``; their level names are not stored.
