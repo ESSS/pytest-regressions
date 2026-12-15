@@ -1,3 +1,10 @@
+UNRELEASED
+----------
+
+*UNRELEASED*
+
+* ``dataframe_regression`` now accepts ``object`` columns of strings whose first value is missing (``None`` or ``NaN``), as pandas 2 creates for string data with missing values; previously they were rejected as non-numeric data.
+
 3.0.0
 -----
 
