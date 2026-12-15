@@ -13,6 +13,8 @@ from typing import Union
 
 import pytest
 
+from ._artifacts import record_failed_check
+
 if TYPE_CHECKING:
     from pytest_datadir.plugin import LazyDataDir
 
@@ -141,7 +143,8 @@ def perform_regression_check(
     The first run of this check records the reference file. Later runs compare the obtained
     file against that recorded reference.
 
-    To update the recorded reference, enable the `force_regen` argument.
+    To update the recorded reference, enable the `force_regen` argument. Failed checks and missing references
+    are also recorded for ``--regression-artifacts``.
 
     :param datadir: Directory for obtained files; for a ``LazyDataDir``, its ``tmp_path``.
     :param original_datadir: Data directory containing the recorded references.
@@ -193,6 +196,7 @@ def perform_regression_check(
         reference_filename.parent.mkdir(parents=True, exist_ok=True)
         dump_fn(reference_filename)
         aux_created = dump_aux_fn(reference_filename)
+        record_failed_check(request, reference_filename, None, reference_filename)
 
         msg = make_location_message(
             "File not found in data directory, created:",
@@ -227,6 +231,9 @@ def perform_regression_check(
                 pytest.fail(msg)
             else:
                 dump_aux_fn(obtained_path)
+                record_failed_check(
+                    request, reference_filename, reference_filename, obtained_path
+                )
                 raise
 
 
