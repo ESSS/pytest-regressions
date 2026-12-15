@@ -1,7 +1,7 @@
-UNRELEASED
-----------
+3.0.0
+-----
 
-*UNRELEASED*
+*2026-12-15*
 
 Breaking Changes
 ~~~~~~~~~~~~~~~~
@@ -18,6 +18,7 @@ Features
 
 * `#182 <https://github.com/ESSS/pytest-regressions/issues/182>`__: New ``--regression-artifacts=DIR`` command-line option, which copies the expected and obtained files of failed checks into ``DIR`` so they can be uploaded as CI artifacts, and ``--regen-from=PATH``, which applies such artifacts (a directory or zip file) to the local references.
 * `#125 <https://github.com/ESSS/pytest-regressions/issues/125>`__: ``data_regression`` now ignores YAML presentation when comparing with the recorded file (indentation, quoting, flow style and mapping order); scalar text, tags and sequence order must still match.
+* `#263 <https://github.com/ESSS/pytest-regressions/issues/263>`__: ``file_regression.copy()`` returns a copy of the fixture with some settings changed, e.g. ``file_regression.copy(regen_all=True)`` applies ``--regen-all`` to the checks done through it.
 * `#267 <https://github.com/ESSS/pytest-regressions/pull/267>`__: Support for Python 3.15 has been added.
 
 Bug Fixes
