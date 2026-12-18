@@ -17,9 +17,12 @@ def test_simple_text_file(file_regression: FileRegressionFixture):
     file_regression.check(contents, encoding="latin1", extension=".md")
 
 
-def test_simple_bin_file(file_regression: FileRegressionFixture):
+def test_simple_bin_file(
+    file_regression: FileRegressionFixture, request: pytest.FixtureRequest
+):
     contents = b"binary contents \xff\xff\xde"
     file_regression.check(contents, binary=True, extension=".bin")
+    assert "lazy_datadir" not in request.fixturenames
 
 
 def test_binary_and_text_error(file_regression: FileRegressionFixture):
