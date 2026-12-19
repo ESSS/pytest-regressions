@@ -577,3 +577,23 @@ def test_string_dtype_with_na(
         }
     )
     dataframe_regression.check(df)
+
+
+@pytest.mark.parametrize("dtype", ["object", "string", "category"])
+@pytest.mark.parametrize("recorded, actual", [("00123", "123"), ("NA", "")])
+def test_literal_strings(
+    dataframe_regression: DataFrameRegressionFixture,
+    tmp_path: Path,
+    dtype: str,
+    recorded: str,
+    actual: str,
+) -> None:
+    baseline = tmp_path / "baseline.csv"
+    frame = pd.DataFrame({"code": pd.Series([recorded], dtype=dtype), "value": [1.0]})
+    _record_baseline(dataframe_regression, frame, baseline)
+    frame = frame[["value", "code"]]
+    dataframe_regression.check(frame, fullpath=baseline)
+
+    frame["code"] = pd.Series([actual], dtype=dtype)
+    with pytest.raises(AssertionError, match="Values are not sufficiently close"):
+        dataframe_regression.check(frame, fullpath=baseline)
