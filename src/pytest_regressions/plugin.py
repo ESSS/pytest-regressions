@@ -9,6 +9,7 @@ from ._artifacts import register_recorder
 from ._artifacts import report_saved_artifacts
 
 if TYPE_CHECKING:
+    from _pytest.terminal import TerminalReporter
     from pytest_datadir.plugin import LazyDataDir
 
     from .data_regression import DataRegressionFixture
@@ -70,7 +71,7 @@ def pytest_cmdline_main(config: pytest.Config) -> int | None:
     return None
 
 
-def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+def pytest_terminal_summary(terminalreporter: "TerminalReporter") -> None:
     report_saved_artifacts(terminalreporter)
 
 
