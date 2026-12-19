@@ -69,8 +69,13 @@ def check_text_files(
             except Exception as e:
                 html_msg = "(failed to generate html diff: %s)" % e
             else:
-                html_fn.write_text(html_diff, encoding="UTF-8")
-                html_msg = str(html_fn)
+                if html_fn.exists() and (
+                    html_fn.samefile(expected_fn) or html_fn.samefile(obtained_fn)
+                ):
+                    html_msg = "(skipped to avoid overwriting a file being compared)"
+                else:
+                    html_fn.write_text(html_diff, encoding="UTF-8")
+                    html_msg = str(html_fn)
 
             diff = ["FILES DIFFER:", str(expected_fn), str(obtained_fn)]
             diff += ["HTML DIFF: %s" % html_msg]
