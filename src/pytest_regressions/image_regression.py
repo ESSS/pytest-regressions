@@ -116,8 +116,20 @@ class ImageRegressionFixture:
 
         __tracebackhide__ = True
 
-        obtained_img = self._load_image(obtained_file)
-        expected_img = self._load_image(expected_file)
+        with (
+            self._load_image(obtained_file) as obtained_img,
+            self._load_image(expected_file) as expected_img,
+        ):
+            # ImageChops.difference only compares the overlapping region.
+            if obtained_img.size != expected_img.size:
+                if expect_equal:
+                    raise AssertionError(
+                        f"Image sizes differ: obtained {obtained_img.size}, "
+                        f"expected {expected_img.size}\n{expected_file}\n{obtained_file}"
+                    )
+                return
+
+            diff_img = ImageChops.difference(obtained_img, expected_img)
 
         def check_result(equal: bool, manhattan_distance: float | None) -> None:
             if equal != expect_equal:
@@ -129,9 +141,6 @@ class ImageRegressionFixture:
                     assert False, (
                         f"Difference between images too small: {manhattan_distance} %\n{expected_file}\n{obtained_file}"
                     )
-
-        # 1st check: identical
-        diff_img = ImageChops.difference(obtained_img, expected_img)
 
         if diff_img.getbbox() is None:  # Equal
             check_result(True, None)
@@ -150,6 +159,8 @@ class ImageRegressionFixture:
     ) -> None:
         """
         Checks that the given image contents are comparable with the ones stored in the data directory.
+
+        Images of different sizes are always considered different, regardless of the pixel threshold.
 
         :param image_data: image data bytes which can be read with PIL, or directly a PIL image object.
         :param basename: basename to store the information in the data directory. If none, use the name
