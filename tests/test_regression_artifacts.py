@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import shutil
 import zipfile
 from pathlib import Path
@@ -543,6 +544,198 @@ def test_regen_from_round_trips_binary_files(pytester: pytest.Pytester) -> None:
     result = pytester.runpytest("--regen-from=artifacts")
     assert result.ret == pytest.ExitCode.OK
     assert reference.read_bytes() == new
+
+
+def _collect_artifacts(
+    pytester: pytest.Pytester, name: str, *, expected: bytes | None, obtained: bytes
+) -> Path:
+    """
+    Collect into the directory `name` the artifacts of a check that failed with exactly
+    these contents (`expected` is `None` for a missing reference), and return its
+    reference, as the failed run left it.
+    """
+    pytester.makepyfile(test_foo=f"""
+        def test_text(file_regression):
+            file_regression.check({obtained!r}, binary=True, extension=".txt")
+        """)
+    reference = pytester.path / "test_foo/test_text.txt"
+    reference.parent.mkdir(exist_ok=True)
+    if expected is not None:
+        reference.write_bytes(expected)
+    else:
+        reference.unlink(missing_ok=True)
+    pytester.runpytest_subprocess(f"--regression-artifacts={name}")
+    return reference
+
+
+@pytest.mark.parametrize(
+    "ci_newline, local_newline", [(b"\n", b"\r\n"), (b"\r\n", b"\n")]
+)
+def test_regen_from_ignores_line_endings(
+    pytester: pytest.Pytester, ci_newline: bytes, local_newline: bytes
+) -> None:
+    """
+    Git may check out the references with CRLF on Windows and LF elsewhere: artifacts
+    collected on another platform still apply, and the reference keeps its local line
+    endings.
+    """
+    reference = _collect_artifacts(
+        pytester,
+        "artifacts",
+        expected=b"a" + ci_newline + b"old" + ci_newline,
+        obtained=b"a" + ci_newline + b"new" + ci_newline,
+    )
+    reference.write_bytes(b"a" + local_newline + b"old" + local_newline)
+
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(["updated test_foo/test_text.txt"])
+    assert reference.read_bytes() == b"a" + local_newline + b"new" + local_newline
+
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(["unchanged test_foo/test_text.txt"])
+
+
+@pytest.mark.parametrize("local", [b"old\n", b"old\r\n"])
+def test_regen_from_applies_artifacts_differing_in_line_endings(
+    pytester: pytest.Pytester, local: bytes
+) -> None:
+    """
+    Jobs of different platforms that failed the same way do not count as a conflict.
+    """
+    _collect_artifacts(pytester, "linux", expected=b"old\n", obtained=b"new\n")
+    reference = _collect_artifacts(
+        pytester, "windows", expected=b"old\r\n", obtained=b"new\r\n"
+    )
+    reference.write_bytes(local)
+
+    result = pytester.runpytest("--regen-from=linux", "--regen-from=windows")
+    assert result.ret == pytest.ExitCode.OK
+    assert reference.read_bytes() == local.replace(b"old", b"new")
+
+
+def test_regen_from_applies_changes_in_line_endings(pytester: pytest.Pytester) -> None:
+    """
+    When the check failed because of the line endings themselves, they are applied.
+    """
+    reference = _collect_artifacts(
+        pytester, "artifacts", expected=b"a\r\n", obtained=b"a\n"
+    )
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(["updated test_foo/test_text.txt"])
+    assert reference.read_bytes() == b"a\n"
+
+
+@pytest.mark.parametrize(
+    "expected, obtained, updated",
+    [
+        pytest.param(b"old\n", b"new\r\n", b"new\n", id="lf"),
+        pytest.param(b"old\r\n", b"new\n", b"new\r\n", id="crlf"),
+        pytest.param(b"1\r\n2\n", b"3\r\n4\n", b"3\r\n4\n", id="mixed"),
+    ],
+)
+def test_regen_from_keeps_line_endings_the_check_did_not(
+    pytester: pytest.Pytester, expected: bytes, obtained: bytes, updated: bytes
+) -> None:
+    """
+    Checks write text files with the line endings of the platform, which may not be the
+    ones of the reference even in CI (e.g. `eol=lf` on Windows). A reference mixing them
+    has none to keep.
+    """
+    reference = _collect_artifacts(
+        pytester, "artifacts", expected=expected, obtained=obtained
+    )
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.OK
+    assert reference.read_bytes() == updated
+
+
+@pytest.mark.parametrize("order", [["linux", "windows"], ["windows", "linux"]])
+def test_regen_from_creates_references_with_native_line_endings(
+    pytester: pytest.Pytester, order: list[str]
+) -> None:
+    """
+    A new reference has no line endings to keep, so with artifacts of several platforms
+    those of the current one are used, whatever the order of the options.
+    """
+    _collect_artifacts(pytester, "linux", expected=None, obtained=b"new\n")
+    reference = _collect_artifacts(
+        pytester, "windows", expected=None, obtained=b"new\r\n"
+    )
+    reference.unlink()
+
+    result = pytester.runpytest(*(f"--regen-from={name}" for name in order))
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(["created test_foo/test_text.txt"])
+    assert reference.read_bytes() == b"new" + os.linesep.encode()
+
+
+def test_regen_from_ignores_line_endings_of_any_artifact(
+    pytester: pytest.Pytester,
+) -> None:
+    """
+    It is enough that one of the artifacts expected the local contents, also when they
+    only match by ignoring line endings.
+    """
+    _collect_artifacts(pytester, "job1", expected=b"older\n", obtained=b"new\n")
+    reference = _collect_artifacts(
+        pytester, "job2", expected=b"old\n", obtained=b"new\n"
+    )
+    reference.write_bytes(b"old\r\n")
+
+    result = pytester.runpytest("--regen-from=job1", "--regen-from=job2")
+    assert result.ret == pytest.ExitCode.OK
+    assert reference.read_bytes() == b"new\r\n"
+
+
+def test_regen_from_replaces_text_with_binary(pytester: pytest.Pytester) -> None:
+    """
+    The line endings of a text reference are not applied to an obtained binary file, as
+    that would corrupt it.
+    """
+    reference = _collect_artifacts(
+        pytester, "artifacts", expected=b"old\n", obtained=b"\0\n new\n"
+    )
+    reference.write_bytes(b"old\r\n")
+
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.OK
+    assert reference.read_bytes() == b"\0\n new\n"
+
+
+def test_regen_from_does_not_ignore_lone_carriage_returns(
+    pytester: pytest.Pytester,
+) -> None:
+    """
+    Only CRLF and LF are equivalent: Git never converts a lone CR, so it is a change.
+    """
+    reference = _collect_artifacts(
+        pytester, "artifacts", expected=b"a\rold\n", obtained=b"a\rnew\n"
+    )
+    reference.write_bytes(b"a\nold\n")
+
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.stdout.fnmatch_lines(["skipped test_foo/test_text.txt (changed locally *)"])
+
+
+def test_regen_from_compares_line_endings_of_binary_files(
+    pytester: pytest.Pytester,
+) -> None:
+    """
+    In binary files the same bytes are not line endings, so any difference is a change.
+    """
+    reference = _collect_artifacts(
+        pytester, "artifacts", expected=b"\0\n old", obtained=b"\0\n new"
+    )
+    reference.write_bytes(b"\0\r\n old")
+
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.stdout.fnmatch_lines(["skipped test_foo/test_text.txt (changed locally *)"])
+    assert reference.read_bytes() == b"\0\r\n old"
 
 
 def test_regen_from_runs_from_a_subdirectory(

@@ -1,3 +1,11 @@
+UNRELEASED
+----------
+
+Bug Fixes
+~~~~~~~~~
+
+* `#292 <https://github.com/ESSS/pytest-regressions/pull/292>`__: ``--regen-from`` no longer skips text files as "changed locally" when they differ only in line endings, so artifacts collected on Linux can be applied to a Windows checkout and vice versa. Artifacts of different platforms can also be applied together, as they no longer disagree because of line endings, and updated references keep their local line endings.
+
 3.1.0
 -----
 
