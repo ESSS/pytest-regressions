@@ -17,8 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from pathlib import PurePosixPath
 from typing import Self
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from _pytest.terminal import TerminalReporter
 
 _INDEX_PATTERN = "regression-index-*.json"
 _INDEX_VERSION = 1
@@ -156,7 +160,7 @@ def register_recorder(config: pytest.Config) -> None:
     )
 
 
-def report_saved_artifacts(terminalreporter: pytest.TerminalReporter) -> None:
+def report_saved_artifacts(terminalreporter: "TerminalReporter") -> None:
     """Tell where the artifacts were saved, as pytest does for `--junitxml`."""
     recorder = terminalreporter.config.stash.get(_RECORDER_KEY, None)
     if recorder is not None and recorder.saved_any():
