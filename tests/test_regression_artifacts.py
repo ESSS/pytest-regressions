@@ -69,7 +69,7 @@ def _replace_obtained(artifacts: Path, obtained: str, contents: str) -> None:
     have produced them.
     """
     (artifacts / obtained).write_text(contents)
-    for index_path in artifacts.glob("index-*.json"):
+    for index_path in artifacts.glob("regression-index-*.json"):
         index = json.loads(index_path.read_text(encoding="utf-8"))
         for entry in index["entries"]:
             if entry["obtained"] == obtained:
@@ -99,7 +99,7 @@ def test_exports_failed_checks(
     assert _sha256("new") == _sha256(
         (artifacts / "test_foo/obtained/test_changed.txt").read_bytes()
     )
-    assert _read_index_entries(artifacts / "index-main.json") == [
+    assert _read_index_entries(artifacts / "regression-index-main.json") == [
         {
             "nodeid": "test_foo.py::test_changed",
             "reference": "test_foo/test_changed.txt",
@@ -163,8 +163,8 @@ def test_each_worker_writes_its_own_index(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
-    Workers writing into the same directory never share or delete each other's index
-    files, and `--regen-from` applies the entries of all of them.
+    Workers writing into the same directory never overwrite each other's index files,
+    and `--regen-from` applies the entries of all of them.
     """
     monkeypatch.setenv("SIMULATED_XDIST_WORKER", "gw0")
     pytester.runpytest("--regression-artifacts=artifacts", "-k", "test_changed")
@@ -173,9 +173,9 @@ def test_each_worker_writes_its_own_index(
     monkeypatch.delenv("SIMULATED_XDIST_WORKER")
 
     artifacts = pytester.path / "artifacts"
-    assert sorted(path.name for path in artifacts.glob("index-*.json")) == [
-        "index-gw0.json",
-        "index-gw1.json",
+    assert sorted(path.name for path in artifacts.glob("regression-index-*.json")) == [
+        "regression-index-gw0.json",
+        "regression-index-gw1.json",
     ]
     result = pytester.runpytest("--regen-from=artifacts")
     assert result.ret == pytest.ExitCode.OK
@@ -183,25 +183,54 @@ def test_each_worker_writes_its_own_index(
     assert (mismatching_tests / "test_missing.txt").read_text() == "created"
 
 
-def test_previous_indexes_are_deleted(
+def test_previous_artifacts_are_kept(
     pytester: pytest.Pytester,
     mismatching_tests: Path,
     simulated_worker: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
-    Reusing the directory must not leave earlier failures to be applied again, such as
-    those of a run with more workers than the current one.
+    Cleaning the directory is up to the user, so starting a run deletes nothing from it,
+    not even the indexes of a previous run.
     """
     monkeypatch.setenv("SIMULATED_XDIST_WORKER", "gw7")
     pytester.runpytest("--regression-artifacts=artifacts", "-k", "test_changed")
     monkeypatch.delenv("SIMULATED_XDIST_WORKER")
     pytester.runpytest("--regression-artifacts=artifacts", "-k", "test_missing")
 
-    artifacts = pytester.path / "artifacts"
-    assert [path.name for path in artifacts.glob("index-*.json")] == ["index-main.json"]
     pytester.runpytest("--regen-from=artifacts")
-    assert (mismatching_tests / "test_changed.txt").read_text() == "old"
+    assert (mismatching_tests / "test_changed.txt").read_text() == "new"
+
+
+def test_successful_run_does_not_touch_the_directory(
+    pytester: pytest.Pytester, mismatching_tests: Path
+) -> None:
+    """
+    CI jobs upload the directory when it exists, so only a failed check may create it, or
+    change one that already exists.
+    """
+    artifacts = pytester.path / "artifacts"
+    args = ("--regression-artifacts=artifacts", "-k", "test_unchanged")
+    pytester.runpytest(*args).assert_outcomes(passed=1)
+    assert not artifacts.exists()
+
+    pytester.runpytest("--regression-artifacts=artifacts", "-k", "test_changed")
+    previous = {path: path.stat().st_mtime_ns for path in artifacts.rglob("*")}
+    pytester.runpytest(*args).assert_outcomes(passed=1)
+    assert {path: path.stat().st_mtime_ns for path in artifacts.rglob("*")} == previous
+
+
+@pytest.mark.parametrize("name", ["expected", "obtained"])
+def test_refuses_artifacts_dir_named_like_the_copies_folders(
+    pytester: pytest.Pytester, mismatching_tests: Path, name: str
+) -> None:
+    """
+    `--regen-from` ignores indexes in folders with these names, so saving artifacts there
+    could leave failures out silently when a parent directory is applied.
+    """
+    result = pytester.runpytest(f"--regression-artifacts=artifacts/{name}")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines([f"*directory cannot be named '{name}'*"])
 
 
 def test_artifacts_dir_is_relative_to_invocation_dir(
@@ -245,7 +274,7 @@ def test_regeneration_exports_only_missing_references(
     assert {
         name: contents
         for name, contents in _read_tree(artifacts).items()
-        if not name.startswith("index-")
+        if not name.startswith("regression-index-")
     } == expected_artifacts
 
 
@@ -264,6 +293,10 @@ def test_reports_where_artifacts_were_saved(
     result = pytester.runpytest("--regression-artifacts=artifacts", "-k", "unchanged")
     result.assert_outcomes(passed=1)
     result.stdout.no_fnmatch_line("*regression artifacts saved in*")
+
+    # This run saves the same failure as the first one, into an index of the same name.
+    result = pytester.runpytest("--regression-artifacts=artifacts", "-k", "test_changed")
+    result.stdout.fnmatch_lines(["*- regression artifacts saved in: *"])
 
 
 def test_reference_outside_rootdir_is_not_exported(
@@ -331,18 +364,41 @@ def test_regen_from_accepts_the_failures(
 
 
 @pytest.mark.parametrize("packing", PACKINGS)
+def test_regen_from_finds_indexes_in_subdirectories(
+    pytester: pytest.Pytester, mismatching_tests: Path, packing: str
+) -> None:
+    """
+    CI jobs may upload the artifacts of several runs together, among unrelated files, and
+    all of them are applied without having to extract or list each one.
+    """
+    pytester.runpytest("--regression-artifacts=artifacts/first", "-k", "test_changed")
+    pytester.runpytest("--regression-artifacts=artifacts/nested/second", "-k", "test_data")
+    (pytester.path / "artifacts/index-other.json").write_text("not ours")
+
+    result = pytester.runpytest(f"--regen-from={_pack_artifacts(pytester, packing)}")
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(
+        [
+            "updated test_foo/test_changed.txt",
+            "updated test_foo/test_data_1_.yml",
+            "updated test_foo/test_data_2_.yml",
+        ]
+    )
+
+
+@pytest.mark.parametrize("packing", PACKINGS)
 def test_regen_from_ignores_references_named_like_an_index(
     pytester: pytest.Pytester, packing: str
 ) -> None:
     """
-    Copies of references live below the root of the artifacts, so one named like an
-    index is applied like any other file instead of being read as an index.
+    The copy of a reference named like an index is applied like any other file instead of
+    being read as an index.
     """
     pytester.makepyfile(test_foo="""
         def test_index(file_regression):
-            file_regression.check('{"x": 2}', basename="index-v2", extension=".json")
+            file_regression.check('{"x": 2}', basename="regression-index-v2", extension=".json")
         """)
-    reference = pytester.mkdir("test_foo") / "index-v2.json"
+    reference = pytester.mkdir("test_foo") / "regression-index-v2.json"
     reference.write_text('{"x": 1}')
     pytester.runpytest("--regression-artifacts=artifacts")
 
@@ -564,7 +620,7 @@ def test_regen_from_refuses_references_outside_rootdir(
             }
         ],
     }
-    (artifacts / "index-main.json").write_text(json.dumps(index))
+    (artifacts / "regression-index-main.json").write_text(json.dumps(index))
 
     result = pytester.runpytest("--regen-from=artifacts")
     assert result.ret == pytest.ExitCode.TESTS_FAILED
@@ -594,7 +650,7 @@ def test_regen_from_refuses_files_outside_the_artifacts(
             }
         ],
     }
-    (artifacts / "index-main.json").write_text(json.dumps(index))
+    (artifacts / "regression-index-main.json").write_text(json.dumps(index))
 
     result = pytester.runpytest("--regen-from=artifacts")
     assert result.ret == pytest.ExitCode.USAGE_ERROR
@@ -605,11 +661,11 @@ def test_regen_from_refuses_files_outside_the_artifacts(
 @pytest.mark.parametrize(
     "source, contents, error",
     [
-        ("empty", None, "no index-*.json found in*empty"),
+        ("empty", None, "no regression-index-*.json found in*empty"),
         ("missing.zip", "", "not a directory or zip file*missing.zip"),
         ("notes.txt", "not a zip", "not a directory or zip file*notes.txt"),
-        ("broken", "{not json", "invalid index*index-main.json*"),
-        ("incomplete", '{"entries": [{}]}', "invalid index*index-main.json*"),
+        ("broken", "{not json", "invalid index*regression-index-main.json*"),
+        ("incomplete", '{"entries": [{}]}', "invalid index*regression-index-main.json*"),
     ],
 )
 def test_regen_from_reports_bad_sources(
@@ -622,7 +678,7 @@ def test_regen_from_reports_bad_sources(
     if source in ("empty", "broken", "incomplete"):
         directory = pytester.mkdir(source)
         if contents is not None:
-            (directory / "index-main.json").write_text(contents)
+            (directory / "regression-index-main.json").write_text(contents)
     elif source == "notes.txt":
         (pytester.path / source).write_text(contents or "")
     result = pytester.runpytest(f"--regen-from={source}")
