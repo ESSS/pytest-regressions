@@ -229,6 +229,14 @@ pytest exits with a non-zero code, if it changed locally since the artifacts wer
 (for example when the rootdir differs from the one in CI), or if the artifacts disagree on its obtained contents
 (several CI jobs, or several checks sharing the reference, obtained different files).
 
+When looking for local changes and disagreements, differences only in the line endings of text files are ignored, as Git
+may check them out as CRLF on Windows and LF on other platforms. So artifacts collected on one platform can be applied
+on another, and the updated references keep their local line endings, unless the check failed only because of them.
+
+.. versionchanged:: 3.1.1
+
+    References that differ only in line endings are no longer skipped.
+
 .. warning::
 
     The artifacts are written by the code that ran in CI, and ``--regen-from`` writes whatever files their index

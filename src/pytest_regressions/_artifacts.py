@@ -273,16 +273,85 @@ def _is_index(path: PurePosixPath) -> bool:
     )
 
 
+def _normalize_newlines(contents: bytes) -> bytes:
+    """
+    Convert CRLF line endings to LF, unless `contents` looks binary, i.e. has NUL bytes
+    (similar to Git's heuristic).
+    """
+    return contents if b"\0" in contents else contents.replace(b"\r\n", b"\n")
+
+
+def _get_newline(contents: bytes) -> bytes | None:
+    """
+    The line ending of `contents`, `None` if it has none, mixes them or looks binary.
+    """
+    crlf, lf = contents.count(b"\r\n"), contents.count(b"\n")
+    if b"\0" in contents or lf == 0 or crlf not in (0, lf):
+        return None
+    return b"\r\n" if crlf else b"\n"
+
+
+class _SkipReference(Exception):
+    """
+    A reference cannot be regenerated, for the reason given as the message.
+    """
+
+
+def _get_new_contents(candidates: Sequence[_Candidate], current: bytes | None) -> bytes:
+    """
+    Return what a reference must hold to accept its `candidates`, given its `current`
+    contents (`None` if it does not exist), which are returned if already up to date.
+    """
+    obtained = {_normalize_newlines(candidate.obtained) for candidate in candidates}
+    if len(obtained) > 1 or any(
+        hashlib.sha256(candidate.obtained).hexdigest() != candidate.obtained_sha256
+        for candidate in candidates
+    ):
+        raise _SkipReference("the artifacts disagree on its obtained contents")
+
+    exact = [candidate for candidate in candidates if candidate.expected == current]
+    if current is None:
+        if not exact:
+            raise _SkipReference(
+                "missing locally, is the rootdir the same as when collected?"
+            )
+        # Prefer the line endings of this platform, whatever the order of the artifacts.
+        native = os.linesep.encode()
+        exact.sort(key=lambda candidate: _get_newline(candidate.obtained) != native)
+        return exact[0].obtained
+
+    if _normalize_newlines(current) in obtained:
+        # With an exact match, the line endings themselves are what the check failed for.
+        return exact[0].obtained if exact else current
+
+    if not any(
+        candidate.expected is not None
+        and _normalize_newlines(candidate.expected) == _normalize_newlines(current)
+        for candidate in candidates
+    ):
+        raise _SkipReference("changed locally since the artifacts were collected")
+
+    contents = (exact or candidates)[0].obtained
+    newline = _get_newline(current)
+    if newline is None or b"\0" in contents:
+        return contents
+    return _normalize_newlines(contents).replace(b"\n", newline)
+
+
 def regen_from(config: pytest.Config, sources: Sequence[Path]) -> int:
     """
     Overwrite each failed or missing reference with the obtained file from the
     artifacts, and return the exit code: non-zero if any file had to be skipped.
 
     A reference is skipped instead of overwritten when its local contents are not the
-    expected ones the artifacts were collected against (it changed since), when the
-    artifacts disagree on what was obtained for it (e.g. different CI jobs, or checks
-    sharing the reference), or when it lies outside the rootdir (the index comes from
-    a downloaded file).
+    expected ones the artifacts were collected against (it changed since), when it is
+    missing locally but was not in CI, when the artifacts disagree on what was obtained
+    for it (e.g. different CI jobs, or checks sharing the reference), or when it lies
+    outside the rootdir (the index comes from a downloaded file).
+
+    Text files differing only in line endings count as equal, as Git may check them out
+    differently in CI. An updated reference keeps its line endings, unless they are the
+    only difference between the expected and obtained files.
     """
     rootdir = config.rootpath.resolve()
     by_reference: dict[str, list[_Candidate]] = {}
@@ -295,30 +364,19 @@ def regen_from(config: pytest.Config, sources: Sequence[Path]) -> int:
     skipped = 0
     for reference, candidates in sorted(by_reference.items()):
         destination = (rootdir / reference).resolve()
-        if not destination.is_relative_to(rootdir):
-            print(f"skipped {reference} (outside the rootdir)")
+        try:
+            if not destination.is_relative_to(rootdir):
+                raise _SkipReference("outside the rootdir")
+            current = destination.read_bytes() if destination.is_file() else None
+            contents = _get_new_contents(candidates, current)
+        except _SkipReference as reason:
+            print(f"skipped {reference} ({reason})")
             skipped += 1
             continue
-        obtained = {candidate.obtained for candidate in candidates}
-        expected = {candidate.expected for candidate in candidates}
-        current = destination.read_bytes() if destination.is_file() else None
-        if len(obtained) > 1 or any(
-            hashlib.sha256(candidate.obtained).hexdigest() != candidate.obtained_sha256
-            for candidate in candidates
-        ):
-            problem = "the artifacts disagree on its obtained contents"
-        elif current in obtained:
+        if contents == current:
             print(f"unchanged {reference}")
             continue
-        elif current is None and None not in expected:
-            problem = "missing locally, is the rootdir the same as when collected?"
-        elif current not in expected:
-            problem = "changed locally since the artifacts were collected"
-        else:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(obtained.pop())
-            print(f"{'updated' if current is not None else 'created'} {reference}")
-            continue
-        print(f"skipped {reference} ({problem})")
-        skipped += 1
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(contents)
+        print(f"{'updated' if current is not None else 'created'} {reference}")
     return pytest.ExitCode.TESTS_FAILED if skipped else pytest.ExitCode.OK
