@@ -1,3 +1,18 @@
+UNRELEASED
+----------
+
+Changes
+~~~~~~~
+
+* `#290 <https://github.com/ESSS/pytest-regressions/pull/290>`__: ``--regression-artifacts`` no longer deletes the indexes left in the directory by previous runs: clean the directory before reusing it. As a result, a run without failed checks leaves the directory untouched.
+* `#290 <https://github.com/ESSS/pytest-regressions/pull/290>`__: ``--regression-artifacts`` now refuses directories named ``expected`` or ``obtained``, as ``--regen-from`` ignores indexes in folders with those names.
+* `#290 <https://github.com/ESSS/pytest-regressions/pull/290>`__: The index files written by ``--regression-artifacts`` are now named ``regression-index-<worker>.json`` instead of ``index-<worker>.json``, to tell them apart from other files in the same directory. As a consequence, ``--regen-from`` does not read artifacts saved by version 3.0.0.
+
+Features
+~~~~~~~~
+
+* `#290 <https://github.com/ESSS/pytest-regressions/pull/290>`__: ``--regen-from`` now also finds the artifacts in subdirectories of the given directory or zip file, so the artifacts of several pytest invocations can be uploaded together, even among other files.
+
 3.0.0
 -----
 
