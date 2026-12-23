@@ -60,6 +60,25 @@ def test_image_difference_threshold(image_regression, tmp_path, mode):
         image_regression.check(obtained, fullpath=expected, diff_threshold=49)
 
 
+@pytest.mark.parametrize("size", [(1, 2), (2, 3)])
+def test_image_size_mismatch(image_regression, tmp_path, size):
+    expected = tmp_path / "black.png"
+    Image.new("RGB", (2, 2), "black").save(expected)
+    obtained = Image.new("RGB", size, "black")
+
+    with pytest.raises(AssertionError, match="Image sizes differ") as exc_info:
+        image_regression.check(obtained, fullpath=expected)
+    assert f"obtained {size}, expected (2, 2)" in str(exc_info.value)
+
+
+def test_image_size_mismatch_expected(image_regression, tmp_path):
+    expected = tmp_path / "black.png"
+    Image.new("L", (2, 2), "black").save(expected)
+    obtained = Image.new("L", (2, 1), "black")
+
+    image_regression.check(obtained, fullpath=expected, expect_equal=False)
+
+
 @pytest.mark.parametrize("image_type", ["pil", "bytes"])
 def test_image_regression_workflow(pytester, monkeypatch, image_type):
     import sys
