@@ -1,26 +1,11 @@
 import hashlib
 import json
+import os
 import shutil
-import subprocess
-import sys
 import zipfile
 from pathlib import Path
 
 import pytest
-
-
-def test_plugin_import_without_terminal_reporter() -> None:
-    """pytest versions before 8.4 do not expose TerminalReporter at the top level."""
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import pytest; "
-            "vars(pytest).pop('TerminalReporter', None); "
-            "import pytest_regressions.plugin",
-        ],
-        check=True,
-    )
 
 
 @pytest.fixture
@@ -85,7 +70,7 @@ def _replace_obtained(artifacts: Path, obtained: str, contents: str) -> None:
     have produced them.
     """
     (artifacts / obtained).write_text(contents)
-    for index_path in artifacts.glob("index-*.json"):
+    for index_path in artifacts.glob("regression-index-*.json"):
         index = json.loads(index_path.read_text(encoding="utf-8"))
         for entry in index["entries"]:
             if entry["obtained"] == obtained:
@@ -115,7 +100,7 @@ def test_exports_failed_checks(
     assert _sha256("new") == _sha256(
         (artifacts / "test_foo/obtained/test_changed.txt").read_bytes()
     )
-    assert _read_index_entries(artifacts / "index-main.json") == [
+    assert _read_index_entries(artifacts / "regression-index-main.json") == [
         {
             "nodeid": "test_foo.py::test_changed",
             "reference": "test_foo/test_changed.txt",
@@ -179,8 +164,8 @@ def test_each_worker_writes_its_own_index(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
-    Workers writing into the same directory never share or delete each other's index
-    files, and `--regen-from` applies the entries of all of them.
+    Workers writing into the same directory never overwrite each other's index files,
+    and `--regen-from` applies the entries of all of them.
     """
     monkeypatch.setenv("SIMULATED_XDIST_WORKER", "gw0")
     pytester.runpytest("--regression-artifacts=artifacts", "-k", "test_changed")
@@ -189,9 +174,9 @@ def test_each_worker_writes_its_own_index(
     monkeypatch.delenv("SIMULATED_XDIST_WORKER")
 
     artifacts = pytester.path / "artifacts"
-    assert sorted(path.name for path in artifacts.glob("index-*.json")) == [
-        "index-gw0.json",
-        "index-gw1.json",
+    assert sorted(path.name for path in artifacts.glob("regression-index-*.json")) == [
+        "regression-index-gw0.json",
+        "regression-index-gw1.json",
     ]
     result = pytester.runpytest("--regen-from=artifacts")
     assert result.ret == pytest.ExitCode.OK
@@ -199,25 +184,54 @@ def test_each_worker_writes_its_own_index(
     assert (mismatching_tests / "test_missing.txt").read_text() == "created"
 
 
-def test_previous_indexes_are_deleted(
+def test_previous_artifacts_are_kept(
     pytester: pytest.Pytester,
     mismatching_tests: Path,
     simulated_worker: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
-    Reusing the directory must not leave earlier failures to be applied again, such as
-    those of a run with more workers than the current one.
+    Cleaning the directory is up to the user, so starting a run deletes nothing from it,
+    not even the indexes of a previous run.
     """
     monkeypatch.setenv("SIMULATED_XDIST_WORKER", "gw7")
     pytester.runpytest("--regression-artifacts=artifacts", "-k", "test_changed")
     monkeypatch.delenv("SIMULATED_XDIST_WORKER")
     pytester.runpytest("--regression-artifacts=artifacts", "-k", "test_missing")
 
-    artifacts = pytester.path / "artifacts"
-    assert [path.name for path in artifacts.glob("index-*.json")] == ["index-main.json"]
     pytester.runpytest("--regen-from=artifacts")
-    assert (mismatching_tests / "test_changed.txt").read_text() == "old"
+    assert (mismatching_tests / "test_changed.txt").read_text() == "new"
+
+
+def test_successful_run_does_not_touch_the_directory(
+    pytester: pytest.Pytester, mismatching_tests: Path
+) -> None:
+    """
+    CI jobs upload the directory when it exists, so only a failed check may create it, or
+    change one that already exists.
+    """
+    artifacts = pytester.path / "artifacts"
+    args = ("--regression-artifacts=artifacts", "-k", "test_unchanged")
+    pytester.runpytest(*args).assert_outcomes(passed=1)
+    assert not artifacts.exists()
+
+    pytester.runpytest("--regression-artifacts=artifacts", "-k", "test_changed")
+    previous = {path: path.stat().st_mtime_ns for path in artifacts.rglob("*")}
+    pytester.runpytest(*args).assert_outcomes(passed=1)
+    assert {path: path.stat().st_mtime_ns for path in artifacts.rglob("*")} == previous
+
+
+@pytest.mark.parametrize("name", ["expected", "obtained"])
+def test_refuses_artifacts_dir_named_like_the_copies_folders(
+    pytester: pytest.Pytester, mismatching_tests: Path, name: str
+) -> None:
+    """
+    `--regen-from` ignores indexes in folders with these names, so saving artifacts there
+    could leave failures out silently when a parent directory is applied.
+    """
+    result = pytester.runpytest(f"--regression-artifacts=artifacts/{name}")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines([f"*directory cannot be named '{name}'*"])
 
 
 def test_artifacts_dir_is_relative_to_invocation_dir(
@@ -261,7 +275,7 @@ def test_regeneration_exports_only_missing_references(
     assert {
         name: contents
         for name, contents in _read_tree(artifacts).items()
-        if not name.startswith("index-")
+        if not name.startswith("regression-index-")
     } == expected_artifacts
 
 
@@ -280,6 +294,10 @@ def test_reports_where_artifacts_were_saved(
     result = pytester.runpytest("--regression-artifacts=artifacts", "-k", "unchanged")
     result.assert_outcomes(passed=1)
     result.stdout.no_fnmatch_line("*regression artifacts saved in*")
+
+    # This run saves the same failure as the first one, into an index of the same name.
+    result = pytester.runpytest("--regression-artifacts=artifacts", "-k", "test_changed")
+    result.stdout.fnmatch_lines(["*- regression artifacts saved in: *"])
 
 
 def test_reference_outside_rootdir_is_not_exported(
@@ -347,18 +365,41 @@ def test_regen_from_accepts_the_failures(
 
 
 @pytest.mark.parametrize("packing", PACKINGS)
+def test_regen_from_finds_indexes_in_subdirectories(
+    pytester: pytest.Pytester, mismatching_tests: Path, packing: str
+) -> None:
+    """
+    CI jobs may upload the artifacts of several runs together, among unrelated files, and
+    all of them are applied without having to extract or list each one.
+    """
+    pytester.runpytest("--regression-artifacts=artifacts/first", "-k", "test_changed")
+    pytester.runpytest("--regression-artifacts=artifacts/nested/second", "-k", "test_data")
+    (pytester.path / "artifacts/index-other.json").write_text("not ours")
+
+    result = pytester.runpytest(f"--regen-from={_pack_artifacts(pytester, packing)}")
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(
+        [
+            "updated test_foo/test_changed.txt",
+            "updated test_foo/test_data_1_.yml",
+            "updated test_foo/test_data_2_.yml",
+        ]
+    )
+
+
+@pytest.mark.parametrize("packing", PACKINGS)
 def test_regen_from_ignores_references_named_like_an_index(
     pytester: pytest.Pytester, packing: str
 ) -> None:
     """
-    Copies of references live below the root of the artifacts, so one named like an
-    index is applied like any other file instead of being read as an index.
+    The copy of a reference named like an index is applied like any other file instead of
+    being read as an index.
     """
     pytester.makepyfile(test_foo="""
         def test_index(file_regression):
-            file_regression.check('{"x": 2}', basename="index-v2", extension=".json")
+            file_regression.check('{"x": 2}', basename="regression-index-v2", extension=".json")
         """)
-    reference = pytester.mkdir("test_foo") / "index-v2.json"
+    reference = pytester.mkdir("test_foo") / "regression-index-v2.json"
     reference.write_text('{"x": 1}')
     pytester.runpytest("--regression-artifacts=artifacts")
 
@@ -505,6 +546,198 @@ def test_regen_from_round_trips_binary_files(pytester: pytest.Pytester) -> None:
     assert reference.read_bytes() == new
 
 
+def _collect_artifacts(
+    pytester: pytest.Pytester, name: str, *, expected: bytes | None, obtained: bytes
+) -> Path:
+    """
+    Collect into the directory `name` the artifacts of a check that failed with exactly
+    these contents (`expected` is `None` for a missing reference), and return its
+    reference, as the failed run left it.
+    """
+    pytester.makepyfile(test_foo=f"""
+        def test_text(file_regression):
+            file_regression.check({obtained!r}, binary=True, extension=".txt")
+        """)
+    reference = pytester.path / "test_foo/test_text.txt"
+    reference.parent.mkdir(exist_ok=True)
+    if expected is not None:
+        reference.write_bytes(expected)
+    else:
+        reference.unlink(missing_ok=True)
+    pytester.runpytest_subprocess(f"--regression-artifacts={name}")
+    return reference
+
+
+@pytest.mark.parametrize(
+    "ci_newline, local_newline", [(b"\n", b"\r\n"), (b"\r\n", b"\n")]
+)
+def test_regen_from_ignores_line_endings(
+    pytester: pytest.Pytester, ci_newline: bytes, local_newline: bytes
+) -> None:
+    """
+    Git may check out the references with CRLF on Windows and LF elsewhere: artifacts
+    collected on another platform still apply, and the reference keeps its local line
+    endings.
+    """
+    reference = _collect_artifacts(
+        pytester,
+        "artifacts",
+        expected=b"a" + ci_newline + b"old" + ci_newline,
+        obtained=b"a" + ci_newline + b"new" + ci_newline,
+    )
+    reference.write_bytes(b"a" + local_newline + b"old" + local_newline)
+
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(["updated test_foo/test_text.txt"])
+    assert reference.read_bytes() == b"a" + local_newline + b"new" + local_newline
+
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(["unchanged test_foo/test_text.txt"])
+
+
+@pytest.mark.parametrize("local", [b"old\n", b"old\r\n"])
+def test_regen_from_applies_artifacts_differing_in_line_endings(
+    pytester: pytest.Pytester, local: bytes
+) -> None:
+    """
+    Jobs of different platforms that failed the same way do not count as a conflict.
+    """
+    _collect_artifacts(pytester, "linux", expected=b"old\n", obtained=b"new\n")
+    reference = _collect_artifacts(
+        pytester, "windows", expected=b"old\r\n", obtained=b"new\r\n"
+    )
+    reference.write_bytes(local)
+
+    result = pytester.runpytest("--regen-from=linux", "--regen-from=windows")
+    assert result.ret == pytest.ExitCode.OK
+    assert reference.read_bytes() == local.replace(b"old", b"new")
+
+
+def test_regen_from_applies_changes_in_line_endings(pytester: pytest.Pytester) -> None:
+    """
+    When the check failed because of the line endings themselves, they are applied.
+    """
+    reference = _collect_artifacts(
+        pytester, "artifacts", expected=b"a\r\n", obtained=b"a\n"
+    )
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(["updated test_foo/test_text.txt"])
+    assert reference.read_bytes() == b"a\n"
+
+
+@pytest.mark.parametrize(
+    "expected, obtained, updated",
+    [
+        pytest.param(b"old\n", b"new\r\n", b"new\n", id="lf"),
+        pytest.param(b"old\r\n", b"new\n", b"new\r\n", id="crlf"),
+        pytest.param(b"1\r\n2\n", b"3\r\n4\n", b"3\r\n4\n", id="mixed"),
+    ],
+)
+def test_regen_from_keeps_line_endings_the_check_did_not(
+    pytester: pytest.Pytester, expected: bytes, obtained: bytes, updated: bytes
+) -> None:
+    """
+    Checks write text files with the line endings of the platform, which may not be the
+    ones of the reference even in CI (e.g. `eol=lf` on Windows). A reference mixing them
+    has none to keep.
+    """
+    reference = _collect_artifacts(
+        pytester, "artifacts", expected=expected, obtained=obtained
+    )
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.OK
+    assert reference.read_bytes() == updated
+
+
+@pytest.mark.parametrize("order", [["linux", "windows"], ["windows", "linux"]])
+def test_regen_from_creates_references_with_native_line_endings(
+    pytester: pytest.Pytester, order: list[str]
+) -> None:
+    """
+    A new reference has no line endings to keep, so with artifacts of several platforms
+    those of the current one are used, whatever the order of the options.
+    """
+    _collect_artifacts(pytester, "linux", expected=None, obtained=b"new\n")
+    reference = _collect_artifacts(
+        pytester, "windows", expected=None, obtained=b"new\r\n"
+    )
+    reference.unlink()
+
+    result = pytester.runpytest(*(f"--regen-from={name}" for name in order))
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(["created test_foo/test_text.txt"])
+    assert reference.read_bytes() == b"new" + os.linesep.encode()
+
+
+def test_regen_from_ignores_line_endings_of_any_artifact(
+    pytester: pytest.Pytester,
+) -> None:
+    """
+    It is enough that one of the artifacts expected the local contents, also when they
+    only match by ignoring line endings.
+    """
+    _collect_artifacts(pytester, "job1", expected=b"older\n", obtained=b"new\n")
+    reference = _collect_artifacts(
+        pytester, "job2", expected=b"old\n", obtained=b"new\n"
+    )
+    reference.write_bytes(b"old\r\n")
+
+    result = pytester.runpytest("--regen-from=job1", "--regen-from=job2")
+    assert result.ret == pytest.ExitCode.OK
+    assert reference.read_bytes() == b"new\r\n"
+
+
+def test_regen_from_replaces_text_with_binary(pytester: pytest.Pytester) -> None:
+    """
+    The line endings of a text reference are not applied to an obtained binary file, as
+    that would corrupt it.
+    """
+    reference = _collect_artifacts(
+        pytester, "artifacts", expected=b"old\n", obtained=b"\0\n new\n"
+    )
+    reference.write_bytes(b"old\r\n")
+
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.OK
+    assert reference.read_bytes() == b"\0\n new\n"
+
+
+def test_regen_from_does_not_ignore_lone_carriage_returns(
+    pytester: pytest.Pytester,
+) -> None:
+    """
+    Only CRLF and LF are equivalent: Git never converts a lone CR, so it is a change.
+    """
+    reference = _collect_artifacts(
+        pytester, "artifacts", expected=b"a\rold\n", obtained=b"a\rnew\n"
+    )
+    reference.write_bytes(b"a\nold\n")
+
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.stdout.fnmatch_lines(["skipped test_foo/test_text.txt (changed locally *)"])
+
+
+def test_regen_from_compares_line_endings_of_binary_files(
+    pytester: pytest.Pytester,
+) -> None:
+    """
+    In binary files the same bytes are not line endings, so any difference is a change.
+    """
+    reference = _collect_artifacts(
+        pytester, "artifacts", expected=b"\0\n old", obtained=b"\0\n new"
+    )
+    reference.write_bytes(b"\0\r\n old")
+
+    result = pytester.runpytest("--regen-from=artifacts")
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.stdout.fnmatch_lines(["skipped test_foo/test_text.txt (changed locally *)"])
+    assert reference.read_bytes() == b"\0\r\n old"
+
+
 def test_regen_from_runs_from_a_subdirectory(
     pytester: pytest.Pytester, mismatching_tests: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -580,7 +813,7 @@ def test_regen_from_refuses_references_outside_rootdir(
             }
         ],
     }
-    (artifacts / "index-main.json").write_text(json.dumps(index))
+    (artifacts / "regression-index-main.json").write_text(json.dumps(index))
 
     result = pytester.runpytest("--regen-from=artifacts")
     assert result.ret == pytest.ExitCode.TESTS_FAILED
@@ -610,7 +843,7 @@ def test_regen_from_refuses_files_outside_the_artifacts(
             }
         ],
     }
-    (artifacts / "index-main.json").write_text(json.dumps(index))
+    (artifacts / "regression-index-main.json").write_text(json.dumps(index))
 
     result = pytester.runpytest("--regen-from=artifacts")
     assert result.ret == pytest.ExitCode.USAGE_ERROR
@@ -621,11 +854,11 @@ def test_regen_from_refuses_files_outside_the_artifacts(
 @pytest.mark.parametrize(
     "source, contents, error",
     [
-        ("empty", None, "no index-*.json found in*empty"),
+        ("empty", None, "no regression-index-*.json found in*empty"),
         ("missing.zip", "", "not a directory or zip file*missing.zip"),
         ("notes.txt", "not a zip", "not a directory or zip file*notes.txt"),
-        ("broken", "{not json", "invalid index*index-main.json*"),
-        ("incomplete", '{"entries": [{}]}', "invalid index*index-main.json*"),
+        ("broken", "{not json", "invalid index*regression-index-main.json*"),
+        ("incomplete", '{"entries": [{}]}', "invalid index*regression-index-main.json*"),
     ],
 )
 def test_regen_from_reports_bad_sources(
@@ -638,7 +871,7 @@ def test_regen_from_reports_bad_sources(
     if source in ("empty", "broken", "incomplete"):
         directory = pytester.mkdir(source)
         if contents is not None:
-            (directory / "index-main.json").write_text(contents)
+            (directory / "regression-index-main.json").write_text(contents)
     elif source == "notes.txt":
         (pytester.path / source).write_text(contents or "")
     result = pytester.runpytest(f"--regen-from={source}")

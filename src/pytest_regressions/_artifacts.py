@@ -24,8 +24,9 @@ import pytest
 if TYPE_CHECKING:
     from _pytest.terminal import TerminalReporter
 
-_INDEX_PATTERN = "index-*.json"
+_INDEX_PATTERN = "regression-index-*.json"
 _INDEX_VERSION = 1
+_COPIES_FOLDERS = ("expected", "obtained")
 
 
 @dataclass(frozen=True)
@@ -59,8 +60,9 @@ class ArtifactsRecorder:
     def __init__(self, directory: Path, rootdir: Path, worker: str) -> None:
         self.directory = directory
         self._rootdir = rootdir
-        self._index = directory / f"index-{worker}.json"
+        self._index = directory / f"regression-index-{worker}.json"
         self._entries: list[_IndexEntry] = []
+        self._previous_indexes = self._get_index_times()
 
     def record(
         self, nodeid: str, reference: Path, expected: Path | None, obtained: Path
@@ -108,10 +110,17 @@ class ArtifactsRecorder:
         Whether any process of this session saved artifacts.
 
         Looks for indexes on disk rather than at this recorder's entries, as with xdist
-        the failures are recorded by the workers. Any index found was written by this
-        session, since the ones from previous sessions are deleted when it starts.
+        the failures are recorded by the workers. Indexes unchanged since this
+        session started were left by previous sessions.
         """
-        return any(self.directory.glob(_INDEX_PATTERN))
+        return bool(self._get_index_times().items() - self._previous_indexes.items())
+
+    def _get_index_times(self) -> dict[str, int]:
+        """Return the modification time of each index in the artifacts directory."""
+        return {
+            path.name: path.stat().st_mtime_ns
+            for path in self.directory.glob(_INDEX_PATTERN)
+        }
 
     def _save_artifact(self, source: Path, destination: Path) -> str:
         """
@@ -130,22 +139,22 @@ def register_recorder(config: pytest.Config) -> None:
     """
     Set up the recording of failed checks if `--regression-artifacts` was given.
 
-    Indexes left by a previous session are deleted, so `--regen-from` does not apply
-    them too. Only the controller deletes them (or the single process without xdist):
-    this runs in `pytest_configure`, before xdist starts the workers, so it never
-    deletes a worker's index.
+    The directory is left alone until a check fails: a successful session does not create
+    it, and cleaning up what a previous session left there is up to the user.
+
+    Directories named like the folders of the copies are refused, as `--regen-from` would
+    miss their indexes when given a parent directory (see `_is_index`).
     """
     directory = config.getoption("regression_artifacts")
     if directory is None:
         return
     directory = config.invocation_params.dir / directory
+    if directory.name in _COPIES_FOLDERS:
+        raise pytest.UsageError(
+            f"--regression-artifacts: the directory cannot be named {directory.name!r}"
+        )
     workerinput = getattr(config, "workerinput", None)
-    if workerinput is None:
-        for index in directory.glob(_INDEX_PATTERN):
-            index.unlink()
-        worker = "main"
-    else:
-        worker = workerinput["workerid"]
+    worker = "main" if workerinput is None else workerinput["workerid"]
     config.stash[_RECORDER_KEY] = ArtifactsRecorder(
         directory, config.rootpath.resolve(), worker
     )
@@ -189,8 +198,8 @@ class _Candidate:
     ) -> Sequence[Self]:
         """
         Parse an index, reading the `expected`/`obtained` files it lists through `read`,
-        which maps a path stored in the index to that file's contents (from a directory
-        or a zip).
+        which maps a path stored in the index, relative to the index's folder, to that
+        file's contents (from a directory or a zip).
         """
         try:
             index = json.loads(contents)
@@ -211,27 +220,30 @@ class _Candidate:
     @classmethod
     def from_dir_or_zip(cls, source: Path) -> Sequence[Self]:
         """
-        Read the indexes at the root of `source`, a directory or a zip file (see
-        `_get_zip_index_members` for the latter).
+        Read the indexes found at any depth of `source`, a directory or a zip file, as
+        it may hold the artifacts of several sessions, among other files.
         """
         candidates: list[Self] = []
         found = False
         if source.is_dir():
-            root = source.resolve()
-
-            def read_file(name: str) -> bytes:
-                # The index may come from an untrusted CI run, e.g. of a pull request.
-                path = (root / name).resolve()
-                if not path.is_relative_to(root):
-                    raise ValueError(f"path outside the artifacts: {name}")
-                return path.read_bytes()
-
-            for index in sorted(source.glob(_INDEX_PATTERN)):
+            for index in sorted(source.rglob(_INDEX_PATTERN)):
+                if not _is_index(PurePosixPath(index.relative_to(source).as_posix())):
+                    continue
                 found = True
+
+                def read_file(name: str, root: Path = index.parent.resolve()) -> bytes:
+                    # The index may come from an untrusted CI run, e.g. of a pull request.
+                    path = (root / name).resolve()
+                    if not path.is_relative_to(root):
+                        raise ValueError(f"path outside the artifacts: {name}")
+                    return path.read_bytes()
+
                 candidates += cls.from_index(index.read_bytes(), read_file, str(index))
         elif zipfile.is_zipfile(source):
             with zipfile.ZipFile(source) as archive:
-                for member in _get_zip_index_members(archive):
+                for member in sorted(map(PurePosixPath, archive.namelist())):
+                    if not _is_index(member):
+                        continue
                     found = True
 
                     def read_member(
@@ -253,28 +265,81 @@ class _Candidate:
         return candidates
 
 
-def _get_zip_index_members(archive: zipfile.ZipFile) -> Sequence[PurePosixPath]:
+def _is_index(path: PurePosixPath) -> bool:
     """
-    Return the indexes at the root of the zip or, if there are none, inside its single
-    top-level folder (as when the artifacts folder itself was zipped).
+    Whether `path`, relative to the `--regen-from` source, is an index, and not the copy of
+    a reference named like one: copies are always in an `expected` or `obtained` folder,
+    names `--regression-artifacts` refuses for its directory.
+    """
+    return (
+        fnmatch.fnmatch(path.name, _INDEX_PATTERN)
+        and path.parent.name not in _COPIES_FOLDERS
+    )
 
-    Indexes are never looked for any deeper, where copies of references named like an
-    index could be mistaken for one.
+
+def _normalize_newlines(contents: bytes) -> bytes:
     """
-    members = [PurePosixPath(name) for name in archive.namelist()]
-    folders = [PurePosixPath(".")]
-    top_level = {member.parts[0] for member in members}
-    if len(top_level) == 1:
-        folders.append(PurePosixPath(*top_level))
-    for folder in folders:
-        indexes = sorted(
-            member
-            for member in members
-            if member.parent == folder and fnmatch.fnmatch(member.name, _INDEX_PATTERN)
-        )
-        if indexes:
-            return indexes
-    return []
+    Convert CRLF line endings to LF, unless `contents` looks binary, i.e. has NUL bytes
+    (similar to Git's heuristic).
+    """
+    return contents if b"\0" in contents else contents.replace(b"\r\n", b"\n")
+
+
+def _get_newline(contents: bytes) -> bytes | None:
+    """
+    The line ending of `contents`, `None` if it has none, mixes them or looks binary.
+    """
+    crlf, lf = contents.count(b"\r\n"), contents.count(b"\n")
+    if b"\0" in contents or lf == 0 or crlf not in (0, lf):
+        return None
+    return b"\r\n" if crlf else b"\n"
+
+
+class _SkipReference(Exception):
+    """
+    A reference cannot be regenerated, for the reason given as the message.
+    """
+
+
+def _get_new_contents(candidates: Sequence[_Candidate], current: bytes | None) -> bytes:
+    """
+    Return what a reference must hold to accept its `candidates`, given its `current`
+    contents (`None` if it does not exist), which are returned if already up to date.
+    """
+    obtained = {_normalize_newlines(candidate.obtained) for candidate in candidates}
+    if len(obtained) > 1 or any(
+        hashlib.sha256(candidate.obtained).hexdigest() != candidate.obtained_sha256
+        for candidate in candidates
+    ):
+        raise _SkipReference("the artifacts disagree on its obtained contents")
+
+    exact = [candidate for candidate in candidates if candidate.expected == current]
+    if current is None:
+        if not exact:
+            raise _SkipReference(
+                "missing locally, is the rootdir the same as when collected?"
+            )
+        # Prefer the line endings of this platform, whatever the order of the artifacts.
+        native = os.linesep.encode()
+        exact.sort(key=lambda candidate: _get_newline(candidate.obtained) != native)
+        return exact[0].obtained
+
+    if _normalize_newlines(current) in obtained:
+        # With an exact match, the line endings themselves are what the check failed for.
+        return exact[0].obtained if exact else current
+
+    if not any(
+        candidate.expected is not None
+        and _normalize_newlines(candidate.expected) == _normalize_newlines(current)
+        for candidate in candidates
+    ):
+        raise _SkipReference("changed locally since the artifacts were collected")
+
+    contents = (exact or candidates)[0].obtained
+    newline = _get_newline(current)
+    if newline is None or b"\0" in contents:
+        return contents
+    return _normalize_newlines(contents).replace(b"\n", newline)
 
 
 def regen_from(config: pytest.Config, sources: Sequence[Path]) -> int:
@@ -283,10 +348,14 @@ def regen_from(config: pytest.Config, sources: Sequence[Path]) -> int:
     artifacts, and return the exit code: non-zero if any file had to be skipped.
 
     A reference is skipped instead of overwritten when its local contents are not the
-    expected ones the artifacts were collected against (it changed since), when the
-    artifacts disagree on what was obtained for it (e.g. different CI jobs, or checks
-    sharing the reference), or when it lies outside the rootdir (the index comes from
-    a downloaded file).
+    expected ones the artifacts were collected against (it changed since), when it is
+    missing locally but was not in CI, when the artifacts disagree on what was obtained
+    for it (e.g. different CI jobs, or checks sharing the reference), or when it lies
+    outside the rootdir (the index comes from a downloaded file).
+
+    Text files differing only in line endings count as equal, as Git may check them out
+    differently in CI. An updated reference keeps its line endings, unless they are the
+    only difference between the expected and obtained files.
     """
     rootdir = config.rootpath.resolve()
     by_reference: dict[str, list[_Candidate]] = {}
@@ -299,30 +368,19 @@ def regen_from(config: pytest.Config, sources: Sequence[Path]) -> int:
     skipped = 0
     for reference, candidates in sorted(by_reference.items()):
         destination = (rootdir / reference).resolve()
-        if not destination.is_relative_to(rootdir):
-            print(f"skipped {reference} (outside the rootdir)")
+        try:
+            if not destination.is_relative_to(rootdir):
+                raise _SkipReference("outside the rootdir")
+            current = destination.read_bytes() if destination.is_file() else None
+            contents = _get_new_contents(candidates, current)
+        except _SkipReference as reason:
+            print(f"skipped {reference} ({reason})")
             skipped += 1
             continue
-        obtained = {candidate.obtained for candidate in candidates}
-        expected = {candidate.expected for candidate in candidates}
-        current = destination.read_bytes() if destination.is_file() else None
-        if len(obtained) > 1 or any(
-            hashlib.sha256(candidate.obtained).hexdigest() != candidate.obtained_sha256
-            for candidate in candidates
-        ):
-            problem = "the artifacts disagree on its obtained contents"
-        elif current in obtained:
+        if contents == current:
             print(f"unchanged {reference}")
             continue
-        elif current is None and None not in expected:
-            problem = "missing locally, is the rootdir the same as when collected?"
-        elif current not in expected:
-            problem = "changed locally since the artifacts were collected"
-        else:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(obtained.pop())
-            print(f"{'updated' if current is not None else 'created'} {reference}")
-            continue
-        print(f"skipped {reference} ({problem})")
-        skipped += 1
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(contents)
+        print(f"{'updated' if current is not None else 'created'} {reference}")
     return pytest.ExitCode.TESTS_FAILED if skipped else pytest.ExitCode.OK

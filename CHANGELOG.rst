@@ -1,3 +1,30 @@
+3.1.1
+-----
+
+*2026-12-23*
+
+Bug Fixes
+~~~~~~~~~
+
+* `#292 <https://github.com/ESSS/pytest-regressions/pull/292>`__: ``--regen-from`` no longer skips text files as "changed locally" when they differ only in line endings, so artifacts collected on Linux can be applied to a Windows checkout and vice versa. Artifacts of different platforms can also be applied together, as they no longer disagree because of line endings, and updated references keep their local line endings.
+
+3.1.0
+-----
+
+*2026-12-23*
+
+Changes
+~~~~~~~
+
+* `#290 <https://github.com/ESSS/pytest-regressions/pull/290>`__: ``--regression-artifacts`` no longer deletes the indexes left in the directory by previous runs: clean the directory before reusing it. As a result, a run without failed checks leaves the directory untouched.
+* `#290 <https://github.com/ESSS/pytest-regressions/pull/290>`__: ``--regression-artifacts`` now refuses directories named ``expected`` or ``obtained``, as ``--regen-from`` ignores indexes in folders with those names.
+* `#290 <https://github.com/ESSS/pytest-regressions/pull/290>`__: The index files written by ``--regression-artifacts`` are now named ``regression-index-<worker>.json`` instead of ``index-<worker>.json``, to tell them apart from other files in the same directory. As a consequence, ``--regen-from`` does not read artifacts saved by version 3.0.0.
+
+Features
+~~~~~~~~
+
+* `#290 <https://github.com/ESSS/pytest-regressions/pull/290>`__: ``--regen-from`` now also finds the artifacts in subdirectories of the given directory or zip file, so the artifacts of several pytest invocations can be uploaded together, even among other files.
+
 3.0.0
 -----
 

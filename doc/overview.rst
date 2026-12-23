@@ -179,13 +179,22 @@ The files are placed under ``expected/`` and ``obtained/`` folders in the refere
 rootdir. When the reference does not exist yet, only the generated file is copied, to ``obtained/``::
 
     artifacts/
-        index-main.json
+        regression-index-main.json
         tests/test_grids/expected/test_grids2.yml
         tests/test_grids/obtained/test_grids2.yml
 
-Each pytest process (each ``pytest-xdist`` worker included) also writes an ``index-<worker>.json`` file listing
-the failed checks and where their files are; indexes left in the directory by a previous run are deleted when pytest
-starts, so use a separate directory for each pytest invocation whose artifacts you want to keep.
+Each pytest process (each ``pytest-xdist`` worker included) also writes a ``regression-index-<worker>.json`` file
+listing the failed checks and where their files are.
+
+The directory is only created when a check fails, and pytest never deletes anything from it. An index replaces the one
+of the same name left by a previous run, so use a separate directory for each pytest invocation. Delete it before
+running that invocation again, otherwise failures of the previous run may be kept, and ``--regen-from`` applies them
+too. The directory cannot be named ``expected`` or ``obtained``.
+
+.. versionchanged:: 3.1
+
+    Indexes are no longer deleted when pytest starts, and are named ``regression-index-<worker>.json`` instead of
+    ``index-<worker>.json``, so ``--regen-from`` does not read artifacts saved by 3.0.
 
 A relative directory is resolved from the directory where pytest was invoked. Files are copied as soon as a check
 fails, so failures caught by the test or in ``xfail`` tests are copied too. References outside the rootdir are not
@@ -208,10 +217,25 @@ running tests::
 
     $ pytest --regen-from=regression-artifacts.zip
 
+``--regen-from`` also finds artifacts in subdirectories of the given directory or zip file, so the directories of
+several pytest invocations can be uploaded together, even among other files.
+
+.. versionchanged:: 3.1
+
+    Artifacts are also found in subdirectories.
+
 Pass ``--regen-from`` several times to apply the artifacts of several CI jobs at once. A reference is skipped, and
 pytest exits with a non-zero code, if it changed locally since the artifacts were collected, if it is missing locally
 (for example when the rootdir differs from the one in CI), or if the artifacts disagree on its obtained contents
 (several CI jobs, or several checks sharing the reference, obtained different files).
+
+When looking for local changes and disagreements, differences only in the line endings of text files are ignored, as Git
+may check them out as CRLF on Windows and LF on other platforms. So artifacts collected on one platform can be applied
+on another, and the updated references keep their local line endings, unless the check failed only because of them.
+
+.. versionchanged:: 3.1.1
+
+    References that differ only in line endings are no longer skipped.
 
 .. warning::
 
