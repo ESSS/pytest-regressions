@@ -154,7 +154,7 @@ def ndarrays_regression(
 
 @pytest.fixture
 def file_regression(
-    lazy_datadir: "LazyDataDir", original_datadir: Path, request: pytest.FixtureRequest
+    original_datadir: Path, request: pytest.FixtureRequest
 ) -> "FileRegressionFixture":
     """
     Very similar to `data_regression`, but instead of saving data to YAML file it saves to an
@@ -164,7 +164,7 @@ def file_regression(
     """
     from .file_regression import FileRegressionFixture
 
-    return FileRegressionFixture(lazy_datadir, original_datadir, request)
+    return FileRegressionFixture(None, original_datadir, request)
 
 
 @pytest.fixture

@@ -1,6 +1,7 @@
 import os
 from collections.abc import Callable
 from copy import copy
+from functools import cached_property
 from functools import partial
 from pathlib import Path
 from typing import Optional
@@ -23,16 +24,24 @@ class FileRegressionFixture:
 
     def __init__(
         self,
-        datadir: "LazyDataDir",
+        datadir: "LazyDataDir | None",
         original_datadir: Path,
         request: pytest.FixtureRequest,
     ) -> None:
         self.request = request
-        self.datadir = datadir
+        if datadir is not None:
+            self.datadir = datadir
         self.original_datadir = original_datadir
         self.force_regen = False
         self.with_test_class_names = False
         self.regen_all: bool | None = None
+
+    @cached_property
+    def datadir(self) -> "LazyDataDir":
+        # Requesting lazy_datadir creates a tmp_path even on an exact match.
+        # Defer it until we need the fallback comparison.
+        datadir: LazyDataDir = self.request.getfixturevalue("lazy_datadir")
+        return datadir
 
     def copy(
         self,

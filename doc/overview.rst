@@ -288,6 +288,12 @@ other paths customized to your test suite.
 Regression checks read recorded reference files from `original_datadir`. They use
 `lazy_datadir` to locate the directory for obtained files.
 
+When the contents match the reference byte for byte, ``file_regression`` can
+skip requesting ``lazy_datadir`` and avoid creating a temporary directory.
+If you parametrize ``lazy_datadir`` or call ``check()`` during fixture teardown,
+request ``lazy_datadir`` explicitly in the test or fixture signature so pytest
+can set it up in advance.
+
 For example, you can hard-code the paths like this:
 
 .. code-block:: python
