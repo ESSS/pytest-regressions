@@ -76,6 +76,22 @@ def test_obtained_filename_same_as_reference_raises(
     assert reference.read_text() == "expected\n"
 
 
+def test_html_diff_does_not_overwrite_reference(
+    file_regression: FileRegressionFixture, tmp_path: Path
+) -> None:
+    reference = tmp_path / "report.diff.html"
+    reference.write_text("expected")
+    obtained = tmp_path / "report.html"
+
+    with pytest.raises(AssertionError, match="FILES DIFFER") as exc_info:
+        file_regression.check("actual", fullpath=reference, obtained_filename=obtained)
+
+    assert reference.read_text() == "expected"
+    assert obtained.read_text() == "actual"
+    assert "-expected" in str(exc_info.value)
+    assert "+actual" in str(exc_info.value)
+
+
 def test_skips_obtained_write_on_match(
     file_regression: FileRegressionFixture, tmp_path
 ):
