@@ -577,3 +577,16 @@ def test_string_dtype_with_na(
         }
     )
     dataframe_regression.check(df)
+
+
+@pytest.mark.parametrize("missing", [None, np.nan])
+def test_string_array_with_missing_first_value(
+    dataframe_regression: DataFrameRegressionFixture, missing: object
+) -> None:
+    """Object columns of strings whose first value is missing are still string columns."""
+    df = pd.DataFrame(
+        {
+            "name": pd.Series([missing, "Bob", "Charlie"], dtype=object),
+        }
+    )
+    dataframe_regression.check(df, basename="test_string_array_with_missing_first_value")

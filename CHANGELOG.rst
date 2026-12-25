@@ -1,3 +1,11 @@
+UNRELEASED
+----------
+
+Bug Fixes
+~~~~~~~~~
+
+* `#283 <https://github.com/ESSS/pytest-regressions/pull/283>`__: ``dataframe_regression`` now accepts ``object`` columns of strings whose first value is missing (``None`` or ``NaN``), as pandas 2 creates for string data with missing values; previously they were rejected as non-numeric data.
+
 3.1.1
 -----
 
