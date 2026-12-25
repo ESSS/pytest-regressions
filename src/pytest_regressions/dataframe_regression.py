@@ -305,9 +305,11 @@ class DataFrameRegressionFixture:
             if isinstance(array.dtype, pd.StringDtype):
                 continue
 
-            # Arrays of strings are supported.
-            if (array.dtype.kind == "O") and (type(array.iloc[0]) is str):
-                continue
+            # Arrays of strings are supported, also when their first values are missing.
+            if array.dtype.kind == "O":
+                values = array.dropna()
+                if len(values) > 0 and type(values.iloc[0]) is str:
+                    continue
             # Rejected: timedelta, objects, zero-terminated bytes, unicode strings and raw data
             assert array.dtype.kind not in ["m", "O", "S", "U", "V"], (
                 "Only numeric data/datatime objects are supported on dataframe_regression fixture.\n"
