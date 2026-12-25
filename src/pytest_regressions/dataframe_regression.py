@@ -102,6 +102,7 @@ class DataFrameRegressionFixture:
         expected_filename: Path,
         *,
         obtained_float_dtypes: dict[int, type[float]],
+        string_positions: list[int],
     ) -> None:
         """
         Check the obtained CSV against the expected one.
@@ -143,6 +144,23 @@ class DataFrameRegressionFixture:
                 "To update values, use --force-regen option.\n"
             )
 
+        # Preserve literal text like "001" and "NA" without changing how
+        # numeric fields are parsed. The recorded columns may be reordered.
+        names = set()
+        for position in string_positions:
+            name = obtained_data.columns[position]
+            for column in (obtained_data[name], expected_data[name]):
+                if not pd.api.types.is_string_dtype(column) or column.hasnans:
+                    names.add(name)
+                    break
+        if names:
+            obtained_text = pd.read_csv(
+                obtained_filename, usecols=names, dtype=str, na_filter=False
+            )
+            expected_text = pd.read_csv(
+                expected_filename, usecols=names, dtype=str, na_filter=False
+            )
+
         comparison_tables_dict = {}
         for k in obtained_data.keys():
             obtained_column = obtained_data[k]
@@ -152,6 +170,10 @@ class DataFrameRegressionFixture:
 
             self._check_data_types(k, obtained_column, expected_column)
             self._check_data_shapes(obtained_column, expected_column)
+
+            if k in names:
+                obtained_column = obtained_text[k]
+                expected_column = expected_text[k]
 
             if np.issubdtype(obtained_column.values.dtype.type, np.inexact):
                 not_close_mask = ~np.isclose(
@@ -343,6 +365,15 @@ class DataFrameRegressionFixture:
             for position, dtype in enumerate(csv_dtypes)
             if pd.api.types.is_float_dtype(dtype)
         }
+        string_positions = [
+            position
+            for position, dtype in enumerate(
+                data_frame.dtypes, data_frame.index.nlevels
+            )
+            if pd.api.types.is_string_dtype(
+                dtype.categories if isinstance(dtype, pd.CategoricalDtype) else dtype
+            )
+        ]
         dump_fn = functools.partial(self._dump_fn, data_frame)
 
         with pd.option_context(*self._pandas_display_options):
@@ -351,7 +382,9 @@ class DataFrameRegressionFixture:
                 original_datadir=self.original_datadir,
                 request=self.request,
                 check_fn=functools.partial(
-                    self._check_fn, obtained_float_dtypes=obtained_float_dtypes
+                    self._check_fn,
+                    obtained_float_dtypes=obtained_float_dtypes,
+                    string_positions=string_positions,
                 ),
                 dump_fn=dump_fn,
                 extension=".csv",
