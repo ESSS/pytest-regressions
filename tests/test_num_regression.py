@@ -199,7 +199,11 @@ def test_fill_different_shape_with_nan(
     data1 = np.ones(5, dtype=np.float64)
     data2 = np.ones(2, dtype=np.float32)
     data3 = np.ones(6, dtype=np.float16)
-    num_regression.check({"data1": data1, "data2": data2, "data3": data3})
+    data = {"data1": data1, "data2": data2, "data3": data3}
+    num_regression.check(data)
+    assert data["data1"] is data1
+    assert data["data2"] is data2
+    assert data["data3"] is data3
 
 
 def test_fill_different_shape_with_nan_false(
@@ -280,7 +284,10 @@ def test_simple_numbers(num_regression: NumericRegressionFixture, data_regressio
 def test_simple_list_of_numbers(num_regression):
     data1 = [1.1, 1.1, 1.1]
     data2 = [2, 2, 2]
-    num_regression.check({"data1": data1, "data2": data2})
+    data = {"data1": data1, "data2": data2}
+    num_regression.check(data)
+    assert data["data1"] is data1
+    assert data["data2"] is data2
 
 
 def test_simple_tuple_of_numbers(num_regression):
