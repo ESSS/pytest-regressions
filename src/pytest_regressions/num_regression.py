@@ -79,6 +79,8 @@ class NumericRegressionFixture(DataFrameRegressionFixture):
 
         __tracebackhide__ = True
 
+        # Coercion and padding replace values in the working mapping only.
+        data_dict = data_dict.copy()
         for k, obj in data_dict.items():
             if not isinstance(obj, np.ndarray):
                 arr = np.atleast_1d(np.asarray(obj))
