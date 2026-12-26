@@ -3,6 +3,7 @@ import os
 from functools import partial
 from pathlib import Path
 from typing import Any
+from typing import cast
 from typing import Optional
 from typing import TYPE_CHECKING
 from typing import Union
@@ -36,10 +37,7 @@ class ImageRegressionFixture:
 
     def _load_image(self, filename: "os.PathLike[str]") -> Any:
         """
-        Reads the image from the given file and convert it to RGB if necessary.
-        This is necessary to be used with the ImageChops module operations.
-        At this time, in this module, channel operations are only implemented
-        for 8-bit images (e.g. "L" and "RGB").
+        Load the image in a mode supported by ImageChops, preserving transparency.
         """
         try:
             from PIL import Image
@@ -47,10 +45,11 @@ class ImageRegressionFixture:
             raise ModuleNotFoundError(import_error_message("Pillow"))
 
         img = Image.open(str(filename), "r")
+        if "A" in img.getbands() or "transparency" in img.info:
+            return img.convert("RGBA")
         if img.mode not in ("L", "RGB"):
             return img.convert("RGB")
-        else:
-            return img
+        return img
 
     def _compute_manhattan_distance(self, diff_image: Any) -> float:
         """
@@ -130,10 +129,19 @@ class ImageRegressionFixture:
                         f"Difference between images too small: {manhattan_distance} %\n{expected_file}\n{obtained_file}"
                     )
 
-        # 1st check: identical
-        diff_img = ImageChops.difference(obtained_img, expected_img)
+        if obtained_img.mode == "RGBA" or expected_img.mode == "RGBA":
+            obtained_img = obtained_img.convert("RGBA")
+            expected_img = expected_img.convert("RGBA")
 
-        if diff_img.getbbox() is None:  # Equal
+        diff_img = ImageChops.difference(obtained_img, expected_img)
+        if diff_img.mode == "RGBA":
+            # getbbox() checks only the alpha band on RGBA images by default.
+            extrema = cast("tuple[tuple[float, float], ...]", diff_img.getextrema())
+            identical = all(high == 0 for _, high in extrema)
+        else:
+            identical = diff_img.getbbox() is None
+
+        if identical:
             check_result(True, None)
 
         manhattan_distance = self._compute_manhattan_distance(diff_img)
@@ -158,6 +166,7 @@ class ImageRegressionFixture:
             image should be considered different at least above the threshold.
         :param diff_threshold:
             Tolerance as a percentage (1 to 100) on how the images are allowed to differ.
+            The comparison includes the alpha channel when either image has transparency.
         :param fullpath: complete path to the recorded reference, overriding the default path
             under ``original_datadir``. Obtained files are still written to ``lazy_datadir``.
 
