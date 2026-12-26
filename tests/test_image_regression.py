@@ -60,6 +60,30 @@ def test_image_difference_threshold(image_regression, tmp_path, mode):
         image_regression.check(obtained, fullpath=expected, diff_threshold=49)
 
 
+@pytest.mark.parametrize("channel", ["red", "alpha"])
+def test_rgba_difference_threshold(image_regression, tmp_path, channel):
+    expected = tmp_path / "transparent.png"
+    Image.new("RGBA", (1, 1), (0, 0, 0, 0)).save(expected)
+    pixel = (255, 0, 0, 0) if channel == "red" else (0, 0, 0, 255)
+    obtained = Image.new("RGBA", (1, 1), pixel)
+
+    image_regression.check(obtained, fullpath=expected, diff_threshold=25)
+    with pytest.raises(
+        AssertionError, match=r"Difference between images too high: 25\.0 %"
+    ):
+        image_regression.check(obtained, fullpath=expected, diff_threshold=24)
+
+
+def test_rgb_is_treated_as_opaque_when_compared_with_rgba(image_regression, tmp_path):
+    expected = tmp_path / "opaque.png"
+    Image.new("RGB", (1, 1), "black").save(expected)
+
+    opaque = Image.new("RGBA", (1, 1), (0, 0, 0, 255))
+    image_regression.check(opaque, fullpath=expected)
+    transparent = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
+    image_regression.check(transparent, expect_equal=False, fullpath=expected)
+
+
 @pytest.mark.parametrize("image_type", ["pil", "bytes"])
 def test_image_regression_workflow(pytester, monkeypatch, image_type):
     import sys
