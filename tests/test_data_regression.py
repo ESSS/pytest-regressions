@@ -5,6 +5,7 @@ from textwrap import dedent
 import pytest
 import yaml
 
+from pytest_regressions.data_regression import _check_yaml_files
 from pytest_regressions.data_regression import DataRegressionFixture
 from pytest_regressions.testing import check_regression_fixture_workflow
 
@@ -326,3 +327,100 @@ def test_regen_all(pytester, tmp_path):
         "test_2_a.yml",
         "test_2_b.yml",
     }
+
+
+
+@pytest.mark.parametrize(
+    ("obtained_text", "expected_text"),
+    [
+        (
+            "defaults: &defaults\n"
+            "  a: 1\n"
+            "obj:\n"
+            "  <<: *defaults\n"
+            "  b: 2\n",
+            "defaults:\n"
+            "  a: 1\n"
+            "obj:\n"
+            "  a: 1\n"
+            "  b: 2\n",
+        ),
+        (
+            "first: &first {a: 1, c: 1}\n"
+            "second: &second {a: 2, b: 2}\n"
+            "obj:\n"
+            "  <<: [*first, *second]\n"
+            "  c: 3\n",
+            "first: {a: 1, c: 1}\n"
+            "second: {a: 2, b: 2}\n"
+            "obj:\n"
+            "  a: 1\n"
+            "  b: 2\n"
+            "  c: 3\n",
+        ),
+        (
+            "base: &base\n"
+            "  x: 1\n"
+            "  y: 2\n"
+            "item:\n"
+            "  <<: *base\n"
+            "  x: 9\n",
+            "base:\n"
+            "  x: 1\n"
+            "  y: 2\n"
+            "item:\n"
+            "  x: 9\n"
+            "  y: 2\n",
+        ),
+    ],
+)
+def test_yaml_merge_keys_are_canonicalized(
+    tmp_path: Path, obtained_text: str, expected_text: str
+) -> None:
+    """Merge-key syntax compares equal to its expanded mapping (#296)."""
+    obtained = tmp_path / "obtained.yml"
+    expected = tmp_path / "expected.yml"
+    obtained.write_text(obtained_text, encoding="utf-8")
+    expected.write_text(expected_text, encoding="utf-8")
+    _check_yaml_files(obtained, expected)
+
+
+def test_yaml_duplicate_merge_keys_keep_text_fallback(tmp_path: Path) -> None:
+    """Repeated merge keys retain duplicate-key text comparison semantics."""
+    obtained = tmp_path / "obtained.yml"
+    expected = tmp_path / "expected.yml"
+    obtained.write_text(
+        "a: &a {x: 1}\n"
+        "b: &b {x: 2}\n"
+        "item:\n"
+        "  <<: *a\n"
+        "  <<: *b\n",
+        encoding="utf-8",
+    )
+    expected.write_text(
+        "a: {x: 1}\n"
+        "b: {x: 2}\n"
+        "item: {x: 2}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="FILES DIFFER"):
+        _check_yaml_files(obtained, expected)
+
+
+def test_yaml_aliases_keep_existing_canonicalization(tmp_path: Path) -> None:
+    """Ordinary aliases continue comparing to their expanded values."""
+    obtained = tmp_path / "obtained.yml"
+    expected = tmp_path / "expected.yml"
+    obtained.write_text("a: &x [1, 2]\nb: *x\n", encoding="utf-8")
+    expected.write_text("a: [1, 2]\nb: [1, 2]\n", encoding="utf-8")
+    _check_yaml_files(obtained, expected)
+
+
+def test_yaml_duplicate_keys_keep_existing_text_fallback(tmp_path: Path) -> None:
+    """Swapping duplicate-key values remains a textual difference."""
+    obtained = tmp_path / "obtained.yml"
+    expected = tmp_path / "expected.yml"
+    obtained.write_text(".nan: first\n.nan: last\n", encoding="utf-8")
+    expected.write_text(".nan: last\n.nan: first\n", encoding="utf-8")
+    with pytest.raises(AssertionError, match="FILES DIFFER"):
+        _check_yaml_files(obtained, expected)
