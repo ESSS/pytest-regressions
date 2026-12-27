@@ -86,6 +86,24 @@ def test_report_yaml_differences(
         data_regression.check({"value": value}, fullpath=snapshot)
 
 
+@pytest.mark.parametrize(
+    "baseline",
+    [
+        "invalid: {<<: [{a: 1}, 2]}\n",
+        "invalid: {<<: 1}\n",
+    ],
+)
+def test_invalid_merge_nodes_fall_back_to_text(tmp_path: Path, baseline: str) -> None:
+    """Invalid merge nodes keep the existing text-diff fallback contract."""
+    obtained = tmp_path / "obtained.yml"
+    expected = tmp_path / "expected.yml"
+    obtained.write_text("invalid: {a: 1}\n", encoding="utf-8")
+    expected.write_text(baseline, encoding="utf-8")
+
+    with pytest.raises(AssertionError, match="FILES DIFFER"):
+        _check_yaml_files(obtained, expected)
+
+
 def test_duplicate_yaml_keys_keep_entry_order(
     data_regression: DataRegressionFixture, tmp_path: Path
 ) -> None:
