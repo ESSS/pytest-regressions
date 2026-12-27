@@ -21,13 +21,57 @@ class _DuplicateKeys(Exception):
     """A mapping has two keys with the same YAML representation."""
 
 
+class _InvalidMerge(Exception):
+    """A YAML merge key does not contain a mapping or sequence of mappings."""
+
+
 _Canonical = tuple[
     str, str, "str | tuple[_Canonical, ...] | tuple[tuple[_Canonical, _Canonical], ...]"
 ]
 
 
+def _is_merge_key(node: yaml.Node) -> bool:
+    return isinstance(node, yaml.ScalarNode) and node.tag == "tag:yaml.org,2002:merge"
+
+
+def _canonical_mapping_items(node: yaml.MappingNode) -> dict[_Canonical, _Canonical]:
+    """Return a mapping's effective entries, resolving YAML merge keys."""
+    merged: dict[_Canonical, _Canonical] = {}
+    merge_seen = False
+    explicit: dict[_Canonical, _Canonical] = {}
+    for key_node, value_node in node.value:
+        key = _canonical(key_node)
+        if _is_merge_key(key_node):
+            if merge_seen:
+                raise _DuplicateKeys()
+            merge_seen = True
+            for merged_key, merged_value in _canonical_merge_items(value_node).items():
+                # YAML merge sequences use the first mapping's value for a key.
+                merged.setdefault(merged_key, merged_value)
+        else:
+            if key in explicit:
+                raise _DuplicateKeys()
+            explicit[key] = _canonical(value_node)
+    merged.update(explicit)
+    return merged
+
+
+def _canonical_merge_items(node: yaml.Node) -> dict[_Canonical, _Canonical]:
+    if isinstance(node, yaml.MappingNode):
+        return _canonical_mapping_items(node)
+    if isinstance(node, yaml.SequenceNode):
+        result: dict[_Canonical, _Canonical] = {}
+        for item in node.value:
+            if not isinstance(item, yaml.MappingNode):
+                raise _InvalidMerge()
+            for key, value in _canonical_mapping_items(item).items():
+                result.setdefault(key, value)
+        return result
+    raise _InvalidMerge()
+
+
 def _canonical(node: yaml.Node) -> _Canonical:
-    """Hashable form of a YAML node: mapping order is ignored, tags and text are kept."""
+    """Hashable form of a YAML node: mapping order and merge syntax are ignored."""
     if isinstance(node, yaml.ScalarNode):
         return (node.id, node.tag, node.value)
     if isinstance(node, yaml.SequenceNode):
@@ -35,10 +79,7 @@ def _canonical(node: yaml.Node) -> _Canonical:
     assert isinstance(node, yaml.MappingNode), (
         f"Unexpected YAML node {type(node).__name__} at line {node.start_mark.line + 1}"
     )
-    entries = [(_canonical(key), _canonical(value)) for key, value in node.value]
-    if len({key for key, _ in entries}) != len(entries):
-        raise _DuplicateKeys()
-    return (node.id, node.tag, tuple(sorted(entries)))
+    return (node.id, node.tag, tuple(sorted(_canonical_mapping_items(node).items())))
 
 
 def _check_yaml_files(obtained: Path, expected: Path) -> None:
@@ -61,7 +102,7 @@ def _check_yaml_files(obtained: Path, expected: Path) -> None:
         if left is not None and right is not None:
             if _canonical(left) == _canonical(right):
                 return
-    except (yaml.YAMLError, RecursionError, _DuplicateKeys):
+    except (yaml.YAMLError, RecursionError, _DuplicateKeys, _InvalidMerge):
         # Duplicate keys, unparsable or cyclic YAML fall back to the text comparison.
         pass
     check_text_files(obtained, expected, encoding="UTF-8")
