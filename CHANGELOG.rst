@@ -1,3 +1,11 @@
+UNRELEASED
+----------
+
+Features
+~~~~~~~~
+
+* `#242 <https://github.com/ESSS/pytest-regressions/issues/242>`__: ``data_regression.check`` accepts ``format=FileFormat.JSON`` to record the data in a ``.json`` file instead of YAML. ``FileFormat`` can be imported from ``pytest_regressions``.
+
 3.1.1
 -----
 
