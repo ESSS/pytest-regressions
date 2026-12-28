@@ -1,0 +1,11 @@
+{
+  "name": "Málaga",
+  "count": 3,
+  "area": {
+    "b": [
+      1.5,
+      null
+    ],
+    "a": true
+  }
+}

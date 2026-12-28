@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 from textwrap import dedent
@@ -5,6 +6,7 @@ from textwrap import dedent
 import pytest
 import yaml
 
+from pytest_regressions import FileFormat
 from pytest_regressions.data_regression import DataRegressionFixture
 from pytest_regressions.testing import check_regression_fixture_workflow
 
@@ -168,6 +170,83 @@ def test_usage_workflow(pytester, monkeypatch):
         expected_data_1={"contents": "Foo", "value": 10},
         expected_data_2={"contents": "Bar", "value": 20},
     )
+
+
+def test_json(data_regression: DataRegressionFixture) -> None:
+    """JSON files keep the order of the keys and non-ASCII text."""
+    contents = {"name": "Málaga", "count": 3, "area": {"b": [1.5, None], "a": True}}
+    data_regression.check(contents, format=FileFormat.JSON)
+
+    reordered = dict(reversed(contents.items()))
+    with pytest.raises(AssertionError, match="FILES DIFFER"):
+        data_regression.check(reordered, format=FileFormat.JSON)
+
+
+def test_json_round_digits(data_regression: DataRegressionFixture) -> None:
+    data_regression.check(
+        {"values": [1.12345, 2.34567]}, round_digits=2, format=FileFormat.JSON
+    )
+
+
+def test_json_usage_workflow(pytester, monkeypatch):
+    monkeypatch.setattr(
+        sys, "testing_get_data", lambda: {"contents": "Foo", "value": 10}, raising=False
+    )
+    source = """
+        import sys
+        from pytest_regressions import FileFormat
+        def test_1(data_regression) -> None:
+            contents = sys.testing_get_data()
+            data_regression.check(contents, format=FileFormat.JSON)
+    """
+
+    def get_json_contents():
+        assert not (pytester.path / "test_file" / "test_1.yml").exists()
+        json_filename = pytester.path / "test_file" / "test_1.json"
+        return json.loads(json_filename.read_text(encoding="utf-8"))
+
+    check_regression_fixture_workflow(
+        pytester,
+        source=source,
+        data_getter=get_json_contents,
+        data_modifier=lambda: monkeypatch.setattr(
+            sys,
+            "testing_get_data",
+            lambda: {"contents": "Bar", "value": 20},
+            raising=False,
+        ),
+        expected_data_1={"contents": "Foo", "value": 10},
+        expected_data_2={"contents": "Bar", "value": 20},
+    )
+
+
+def test_json_special_characters(
+    data_regression: DataRegressionFixture, tmp_path: Path
+) -> None:
+    """Unusual line breaks are told apart, and lone surrogates can be recorded."""
+    snapshot = tmp_path / "baseline.json"
+    snapshot.write_text(
+        '{\n  "value": "\\u2028 \\u0085 \\ud800"\n}\n', encoding="utf-8"
+    )
+    data_regression.check(
+        {"value": "\u2028 \x85 \ud800"}, fullpath=snapshot, format=FileFormat.JSON
+    )
+    with pytest.raises(AssertionError, match="FILES DIFFER"):
+        data_regression.check(
+            {"value": "\u2029 \x85 \ud800"}, fullpath=snapshot, format=FileFormat.JSON
+        )
+
+
+def test_json_not_serializable(
+    data_regression: DataRegressionFixture, tmp_path: Path
+) -> None:
+    """Nothing is recorded if the data cannot be represented in JSON."""
+    snapshot = tmp_path / "baseline.json"
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        data_regression.check(
+            {"value": object()}, fullpath=snapshot, format=FileFormat.JSON
+        )
+    assert not snapshot.exists()
 
 
 def test_data_regression_full_path(pytester, tmp_path):

@@ -128,6 +128,19 @@ the order of mapping entries, or add comments, and the test still passes without
 Scalar text and tags must still match (``"1"`` and ``1`` differ), and so must sequence order.
 If the data differs, the test fails and shows a text diff of the two files.
 
+To record a JSON file instead, pass ``format=FileFormat.JSON``:
+
+.. code-block:: python
+
+    from pytest_regressions import FileFormat
+
+
+    def test_grids2(data_regression):
+        data = summary_grids()
+        data_regression.check(data, format=FileFormat.JSON)
+
+JSON files are compared as text, so the order of the keys must match too.
+
 ``--force-regen``
 ~~~~~~~~~~~~~~~~~
 

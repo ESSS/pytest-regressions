@@ -1,8 +1,11 @@
+import json
 import os
+import re
 from collections.abc import Callable
 from collections.abc import MutableMapping
 from pathlib import Path
 from typing import Any
+from typing import assert_never
 from typing import Optional
 from typing import TYPE_CHECKING
 
@@ -10,6 +13,7 @@ import pytest
 import yaml
 
 from .common import check_text_files
+from .common import FileFormat
 from .common import perform_regression_check
 from .common import round_digits_in_data
 
@@ -39,6 +43,31 @@ def _canonical(node: yaml.Node) -> _Canonical:
     if len({key for key, _ in entries}) != len(entries):
         raise _DuplicateKeys()
     return (node.id, node.tag, tuple(sorted(entries)))
+
+
+def _dump_yaml(data: Any) -> str:
+    dumped: str = yaml.dump_all(
+        [data],
+        Dumper=RegressionYamlDumper,
+        default_flow_style=False,
+        allow_unicode=True,
+        indent=2,
+    )
+    return dumped
+
+
+def _dump_json(data: Any) -> str:
+    dumped = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    # Escape the line breaks JSON allows in strings, which the text comparison would not
+    # tell apart, and lone surrogates, which cannot be encoded.
+    return re.sub(
+        "[\x85\u2028\u2029\ud800-\udfff]", lambda m: f"\\u{ord(m[0]):04x}", dumped
+    )
+
+
+def _check_json_files(obtained: Path, expected: Path) -> None:
+    __tracebackhide__ = True
+    check_text_files(obtained, expected, encoding="UTF-8")
 
 
 def _check_yaml_files(obtained: Path, expected: Path) -> None:
@@ -90,14 +119,16 @@ class DataRegressionFixture:
         basename: str | None = None,
         fullpath: Optional["os.PathLike[str]"] = None,
         round_digits: int | None = None,
+        format: FileFormat = FileFormat.YAML,
     ) -> None:
         """
         Checks the given dict against a previously recorded version, or generate a new file.
 
         The recorded YAML may be reformatted (indentation, quoting, flow style, mapping
-        order, comments); only differences in the data fail the check.
+        order, comments); only differences in the data fail the check. JSON files are
+        compared as text, so there the order of the keys matters.
 
-        :param data_dict: any yaml serializable dict.
+        :param data_dict: any dict serializable to the given ``format``.
 
         :param basename: basename of the file to test/record. If not given the name
             of the test is used.
@@ -109,6 +140,12 @@ class DataRegressionFixture:
         :param round_digits:
             If given, round all floats in the dict to the given number of digits.
 
+        :param format:
+            Format of the recorded file, ``pytest_regressions.FileFormat.YAML`` (``.yml``,
+            the default) or ``pytest_regressions.FileFormat.JSON`` (``.json``).
+            JSON is written with ``json.dumps``, so keys become strings and NaN and
+            infinite floats are written as ``NaN`` and ``Infinity``.
+
         ``basename`` and ``fullpath`` are exclusive.
         """
         __tracebackhide__ = True
@@ -116,27 +153,26 @@ class DataRegressionFixture:
         if round_digits is not None:
             round_digits_in_data(data_dict, round_digits)
 
+        match format:
+            case FileFormat.YAML:
+                extension, serialize, check_fn = ".yml", _dump_yaml, _check_yaml_files
+            case FileFormat.JSON:
+                extension, serialize, check_fn = ".json", _dump_json, _check_json_files
+            case _:
+                assert_never(format)
+
         def dump(filename: Path) -> None:
             """Dump dict contents to the given filename"""
-
-            dumped_str = yaml.dump_all(
-                [data_dict],
-                Dumper=RegressionYamlDumper,
-                default_flow_style=False,
-                allow_unicode=True,
-                indent=2,
-                encoding="utf-8",
-            )
-            with filename.open("wb") as f:
-                f.write(dumped_str)
+            dumped = serialize(data_dict).encode("utf-8")
+            filename.write_bytes(dumped)
 
         perform_regression_check(
             datadir=self.datadir,
             original_datadir=self.original_datadir,
             request=self.request,
-            check_fn=_check_yaml_files,
+            check_fn=check_fn,
             dump_fn=dump,
-            extension=".yml",
+            extension=extension,
             basename=basename,
             fullpath=fullpath,
             force_regen=self.force_regen,

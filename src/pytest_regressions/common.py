@@ -4,6 +4,7 @@ from collections.abc import Callable
 from collections.abc import MutableMapping
 from collections.abc import MutableSequence
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any
 from typing import Optional
@@ -87,6 +88,13 @@ def check_text_files(
                 f"- expected: {expected_fn}",
             ]
             raise AssertionError("\n".join(msg))
+
+
+class FileFormat(Enum):
+    """Format of the files recorded by ``data_regression``."""
+
+    YAML = "yaml"
+    JSON = "json"
 
 
 @dataclass(frozen=True)
