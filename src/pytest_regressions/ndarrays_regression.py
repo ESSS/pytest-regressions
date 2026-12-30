@@ -171,7 +171,17 @@ class NDArraysRegressionFixture:
                 error_msg += (
                     f"  Number of differences: {len(diff_ids)} / {size} ({pct:.1f}%)\n"
                 )
-                if np.issubdtype(obtained_array.dtype, np.number) and len(diff_ids) > 1:
+                is_numeric = np.issubdtype(obtained_array.dtype, np.number)
+                integer_arrays = (
+                    obtained_array.dtype.kind in "iu"
+                    and expected_array.dtype.kind in "iu"
+                )
+                if integer_arrays:
+                    # Use Python integers so subtraction is exact even at 64-bit limits.
+                    obtained_array = obtained_array.astype(object)
+                    expected_array = expected_array.astype(object)
+
+                if is_numeric and len(diff_ids) > 1:
                     error_msg += (
                         "  Statistics are computed for differing elements only.\n"
                     )
@@ -179,10 +189,13 @@ class NDArraysRegressionFixture:
                     abs_errors = abs(obtained_array - expected_array)
                     error_msg += "  Stats for abs(obtained - expected):\n"
                     error_msg += f"    Max:     {abs_errors.max()}\n"
-                    error_msg += f"    Mean:    {abs_errors.mean()}\n"
-                    error_msg += f"    Median:  {np.median(abs_errors)}\n"
+                    mean_median_errors = (
+                        abs_errors.astype(float) if integer_arrays else abs_errors
+                    )
+                    error_msg += f"    Mean:    {mean_median_errors.mean()}\n"
+                    error_msg += f"    Median:  {np.median(mean_median_errors)}\n"
 
-                    expected_nonzero = np.array(np.nonzero(expected_array)).T
+                    expected_nonzero = expected_array != 0
                     rel_errors = abs(
                         (
                             obtained_array[expected_nonzero]
@@ -190,6 +203,8 @@ class NDArraysRegressionFixture:
                         )
                         / expected_array[expected_nonzero]
                     )
+                    if integer_arrays:
+                        rel_errors = rel_errors.astype(float)
                     if len(rel_errors) == 0:
                         error_msg += "  Relative errors are not reported because all expected values are zero.\n"
                     else:
@@ -200,10 +215,6 @@ class NDArraysRegressionFixture:
                             pct = 100 * len(rel_errors) / len(abs_errors)
                             error_msg += f"    Number of (differing) non-zero expected results: {len(rel_errors)} / {len(abs_errors)} ({pct:.1f}%)\n"
                             error_msg += f"    Relative errors are computed for the non-zero expected results.\n"
-                        else:
-                            rel_errors = abs(
-                                (obtained_array - expected_array) / expected_array
-                            )
                         error_msg += f"    Max:     {rel_errors.max()}\n"
                         error_msg += f"    Mean:    {rel_errors.mean()}\n"
                         error_msg += f"    Median:  {np.median(rel_errors)}\n"
@@ -235,7 +246,7 @@ class NDArraysRegressionFixture:
                         str(expected),
                         (
                             str(obtained - expected)
-                            if isinstance(obtained, np.number)
+                            if isinstance(obtained, (int, np.number))
                             else ""
                         ),
                     )
