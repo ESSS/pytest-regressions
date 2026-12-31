@@ -1,3 +1,11 @@
+Unreleased
+----------
+
+Bug Fixes
+~~~~~~~~~
+
+* ``ndarrays_regression`` reports accurate integer differences and error statistics when subtraction would overflow the array dtype.
+
 3.1.1
 -----
 

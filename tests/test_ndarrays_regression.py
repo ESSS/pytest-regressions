@@ -44,6 +44,38 @@ def test_usage_workflow(pytester, monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("dtype", "obtained", "expected", "differences"),
+    [
+        (np.uint8, [10, 19], [20, 20], [-10, -1]),
+        (np.int64, [-(2**63), 2**63 - 1], [1, -1], [-(2**63) - 1, 2**63]),
+    ],
+)
+def test_integer_differences_do_not_overflow(
+    ndarrays_regression: NDArraysRegressionFixture,
+    tmp_path,
+    no_regen,
+    dtype,
+    obtained,
+    expected,
+    differences,
+):
+    reference = tmp_path / "reference.npz"
+    np.savez(reference, data=np.array(expected, dtype=dtype))
+
+    with pytest.raises(
+        AssertionError, match="Values are not sufficiently close"
+    ) as excinfo:
+        ndarrays_regression.check(
+            {"data": np.array(obtained, dtype=dtype)}, fullpath=reference
+        )
+
+    report = str(excinfo.value)
+    assert f"    Max:     {max(map(abs, differences))}" in report
+    rows = report.split("  Individual errors:")[1].strip().splitlines()[1:]
+    assert [int(row.split()[-1]) for row in rows] == differences
+
+
 def test_common_case(ndarrays_regression: NDArraysRegressionFixture, no_regen):
     # Most common case: Data is valid, is present and should pass
     data1 = np.full(5000, 1.1, dtype=float)
